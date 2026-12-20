@@ -24,9 +24,8 @@ No desktop change. An agent can run these steps before the sessions.
 
 1. Fetch the branch: `git -C ~/Projects/blackfyre/palette-wallpapers fetch origin`
    - Undo: none needed.
-2. Check out the spike: `git -C ~/Projects/blackfyre/palette-wallpapers switch --detach origin/blackfyre/g1-phase1`
-   - Use `origin/main` instead after the pull request is merged.
-   - Undo: `git -C ~/Projects/blackfyre/palette-wallpapers switch main`
+2. Check out the spike at `origin/main`: `git -C ~/Projects/blackfyre/palette-wallpapers switch --detach origin/main`
+   - Undo: `git -C ~/Projects/blackfyre/palette-wallpapers switch -`
 3. Go to the repository: `cd ~/Projects/blackfyre/palette-wallpapers`
 4. Build the probe: `(cd spikes/g1 && cargo build --release --locked -p g1-layer-probe)`
    - Undo: `rm -r spikes/g1/target`

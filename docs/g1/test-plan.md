@@ -27,7 +27,7 @@ Inputs: `docs/g1/compatibility-matrix.md` (version set), `docs/g1/ownership-cand
 
 ## Test artefacts
 
-Both exist on branch `blackfyre/g1-phase1` in `spikes/g1/`, a separate non-shipping Cargo workspace (toolchain 1.100.1). Its dependencies do not enter the product's `Cargo.lock`.
+Both exist on `main` in `spikes/g1/`, a separate non-shipping Cargo workspace (toolchain 1.100.1). Its dependencies do not enter the product's `Cargo.lock`.
 
 - **`g1-layer-probe`** (OpenSpec task 2.1, `spikes/g1/crates/g1-layer-probe`). A wgpu client that presents a test pattern on a layer surface.
   - Options: `--layer bottom|background`, `--output <name>|all`, `--adapter auto|<name substring>`, `--fps <n>`, `--duration <s>`, `--pace callback|timer`.
