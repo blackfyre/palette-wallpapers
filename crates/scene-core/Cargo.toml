@@ -1,7 +1,7 @@
 [package]
 name = "scene-core"
 version = "0.0.0"
-description = "Scene manifest model and validation. No Wayland, GUI or D-Bus dependency."
+description = "Scene manifest model, validation, timeline, composition rules and the CPU reference renderer. No Wayland, GUI or D-Bus dependency."
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true

@@ -304,3 +304,107 @@ pub fn with_orientation(jpeg: &[u8], orientation: u32) -> Vec<u8> {
         &exif_payload(&[(0x0112, 3, 1, orientation)], &[]),
     )
 }
+
+// ---------------------------------------------------------------- APNG builder
+
+/// One frame for [`build_apng`]: a rectangle of straight RGBA pixels.
+pub struct TestFrame {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub delay: (u16, u16),
+    pub dispose: png::DisposeOp,
+    pub blend: png::BlendOp,
+    pub rgba: Vec<u8>,
+}
+
+impl TestFrame {
+    /// A rectangle filled with one colour.
+    pub fn solid(
+        (x, y, width, height): (u32, u32, u32, u32),
+        colour: [u8; 4],
+        dispose: png::DisposeOp,
+        blend: png::BlendOp,
+    ) -> TestFrame {
+        TestFrame {
+            x,
+            y,
+            width,
+            height,
+            delay: (1, 10),
+            dispose,
+            blend,
+            rgba: colour.repeat((width * height) as usize),
+        }
+    }
+}
+
+/// An 8-bit RGBA APNG. With `default_image` the IDAT image is a separate
+/// default image that is not part of the animation.
+pub fn build_apng(
+    width: u32,
+    height: u32,
+    plays: u32,
+    default_image: Option<[u8; 4]>,
+    frames: &[TestFrame],
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .set_animated(u32::try_from(frames.len()).unwrap(), plays)
+            .unwrap();
+        encoder.set_sep_def_img(default_image.is_some()).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        if let Some(colour) = default_image {
+            writer
+                .write_image_data(&colour.repeat((width * height) as usize))
+                .unwrap();
+        }
+        for frame in frames {
+            writer.set_frame_position(0, 0).unwrap();
+            writer
+                .set_frame_dimension(frame.width, frame.height)
+                .unwrap();
+            writer.set_frame_position(frame.x, frame.y).unwrap();
+            writer
+                .set_frame_delay(frame.delay.0, frame.delay.1)
+                .unwrap();
+            writer.set_dispose_op(frame.dispose).unwrap();
+            writer.set_blend_op(frame.blend).unwrap();
+            writer.write_image_data(&frame.rgba).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    out
+}
+
+/// An 8-bit indexed PNG with explicit indices and an RGB palette.
+pub fn indexed_png_with(width: u32, height: u32, indices: &[u8], palette: &[[u8; 3]]) -> Vec<u8> {
+    let flat: Vec<u8> = palette.iter().flatten().copied().collect();
+    encode_png(
+        width,
+        height,
+        png::ColorType::Indexed,
+        png::BitDepth::Eight,
+        indices,
+        Some(&flat),
+        None,
+    )
+}
+
+/// An 8-bit RGBA PNG with explicit pixels.
+pub fn rgba_png_with(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+    encode_png(
+        width,
+        height,
+        png::ColorType::Rgba,
+        png::BitDepth::Eight,
+        pixels,
+        None,
+        None,
+    )
+}
