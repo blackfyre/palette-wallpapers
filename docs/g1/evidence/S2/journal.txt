@@ -1,0 +1,1 @@
+# lines matching /Protocol error [0-9]+ on object wl_shm_pool@/ omitted: 272500

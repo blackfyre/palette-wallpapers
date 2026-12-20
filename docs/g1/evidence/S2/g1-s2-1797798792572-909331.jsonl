@@ -1,0 +1,5 @@
+{"ts_ms":1797798792573,"component":"g1-s2","event":"step","data":{"step":"refresh-start","detail":null}}
+{"ts_ms":1797798807584,"component":"g1-s2","event":"step","data":{"step":"refresh-143.975","detail":null}}
+{"ts_ms":1797798822593,"component":"g1-s2","event":"step","data":{"step":"refresh-59.973","detail":null}}
+{"ts_ms":1797798842589,"component":"g1-s2","event":"step","data":{"step":"refresh-end","detail":{"code":0}}}
+{"ts_ms":1797798842597,"component":"g1-s2","event":"step","data":{"step":"restore","detail":null}}
