@@ -83,7 +83,9 @@ journalctl --user --since "@$((since / 1000))" --no-pager -o short-iso 2>/dev/nu
   > "$out/.journal.raw" || true
 {
   echo "# lines matching /$noise/ omitted: $(grep -cE "$noise" "$out/.journal.raw" || true)"
-  grep -vE "$noise" "$out/.journal.raw" | tail -n 20000
+  # grep -v exits 1 when every line is noise; with pipefail that ended the
+  # script here in S1 and S2, before the summary was written.
+  { grep -vE "$noise" "$out/.journal.raw" || true; } | tail -n 20000
 } | sanitise > "$out/journal.txt"
 rm -f "$out/.journal.raw"
 
