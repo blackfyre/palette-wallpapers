@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Palette Wallpapers
+Comment=Control still and animated wallpapers from the panel
+Exec=palette-wallpapers-applet
+Icon=preferences-desktop-wallpaper-symbolic
+Terminal=false
+Categories=COSMIC;
+Keywords=COSMIC;Applet;Wallpaper;Background;
+NoDisplay=true
+StartupNotify=false
+X-CosmicApplet=true
