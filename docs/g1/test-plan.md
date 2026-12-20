@@ -231,7 +231,7 @@ Spec scenarios: "Session locks", "Resume from suspend". Source finding: cosmic-b
 
 | Step | Action | Marker |
 |---|---|---|
-| R5.1 | Baseline with stock cosmic-bg and the probe running on `Layer::Bottom`. Lock with `loginctl lock-session`. Note what is visible behind the lock screen: the native wallpaper, the probe, or neither. Unlock. | [boss runs] [single display]. Done in S2: the probe was not visible on the lock screen. Whether the native wallpaper was visible is not recorded. |
+| R5.1 | Baseline with stock cosmic-bg and the probe running on `Layer::Bottom`. Lock with `loginctl lock-session`. Note what is visible behind the lock screen: the native wallpaper, the probe, or neither. Unlock. | [boss runs] [single display]. Done in S2: the stock wallpaper was visible behind the lock screen, and the probe was not. This confirms that cosmic-bg's surfaces are show-on-lock. R5.2 and R5.3 must show that a managed candidate unsets show-on-lock or presents a static image while locked. |
 | R5.2 | With the candidate managed on DP-1, lock with `loginctl lock-session`. Wait 60 s. Type a wrong password once, then unlock. | [boss runs] [single display] |
 | R5.3 | During R5.2, the candidate log records `show_on_lock` calls and frames presented while locked. The boss describes or photographs the lock screen, because the lock screen may block screenshots. | [boss runs] [single display] |
 | R5.4 | With the candidate managed, run `systemctl suspend`. Wait at least 2 minutes. Wake with a key press. | [boss runs] [permission P8] [single display] |

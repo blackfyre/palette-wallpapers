@@ -171,8 +171,10 @@ Undo for the whole session: `rm ~/.local/bin/cosmic-bg && rm -r ~/.config/palett
 
 25. Lock the session [R5.2, R5.3]: `loginctl lock-session`
     - Undo: unlock with your password.
-    - Observe: the lock screen shows no test pattern and nothing moves behind it. Describe or photograph what you see.
+    - Observe: what shows behind the lock screen with the candidate active: your normal wallpaper, the test pattern, a still image of the pattern, or nothing. In S2, stock cosmic-bg showed your normal wallpaper there. Nothing may move behind the lock screen. Describe or photograph what you see.
+    - Note the time of day when you lock. The agent uses it to find the lock in the candidate's `fps` events.
 26. Wait 60 seconds.
+    - Observe (agent, from the evidence): whether the candidate stops redrawing while locked. Its `fps` events show `frames_last_second` per output. Values above 0 between the lock and the unlock mean that the candidate keeps redrawing a surface that is not visible.
 27. Type a wrong password once, and press Enter.
     - Observe: the lock screen rejects it and stays usable.
 28. Unlock with your password.
@@ -237,5 +239,6 @@ Run S3 again, with these changes:
 2. In step 5, install candidate 2 [P4]: `install -D -m 0755 spikes/g1/target/candidates/cosmic-bg-candidate2 ~/.local/bin/cosmic-bg`
    - Undo: `rm ~/.local/bin/cosmic-bg`, then log out and log in.
 3. The last step is the same command with S4: `spikes/g1/scripts/g1-collect.sh end S4`
+4. Make both lock observations in steps 25 and 26 for candidate 2 too. Candidate 2 draws on cosmic-bg's own surface, so its lock-screen result can differ from candidate 1's.
 
 After S4, ask an agent to commit `docs/g1/evidence/S1` to `docs/g1/evidence/S4`, and to evaluate them against the test plan.
