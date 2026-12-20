@@ -4,6 +4,8 @@ A native COSMIC panel applet, with a background service and renderer, for still 
 
 This project follows the VeryCreatives architecture framework.
 
+The project is free and open source software under the MIT licence (`LICENSE`).
+
 ## Source of truth
 
 - **Handover specification v0.3** (20 December 2026): `docs/handover/palette-wallpapers-handover-v0.3.html`. Open it in a browser; it holds the wireframes, scene manifest (Appendix A), IPC contract, gates G1 to G11 and the VeryADR decision record.
@@ -27,6 +29,7 @@ The preview and scene core can proceed independently of G1, but cannot satisfy i
 
 - The project uses **OpenSpec**. Specifications live in `openspec/specs/`, changes in `openspec/changes/`. Propose new behaviour as an OpenSpec change before implementing it.
 - Rust, one Cargo workspace with a committed `Cargo.lock` and a pinned `rust-toolchain.toml` (handover §4.2).
+- Track bugs, open questions and follow-up work as GitHub issues in `blackfyre/palette-wallpapers`, not in local files.
 
 ## Checks (handover G8)
 
