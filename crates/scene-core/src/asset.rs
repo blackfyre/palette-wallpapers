@@ -15,10 +15,10 @@ use crate::{jpeg_scan, png_scan::FrameControl};
 
 /// Maximum APNG frames per layer.
 pub const MAX_APNG_FRAMES: u32 = 300;
-/// Maximum single APNG frame delay: 60 seconds, in nanoseconds.
-pub const MAX_FRAME_DELAY_NS: u128 = 60_000_000_000;
-/// Maximum APNG playthrough: 30 minutes, in nanoseconds.
-pub const MAX_PLAYTHROUGH_NS: u128 = 1_800_000_000_000;
+/// Maximum single APNG frame delay in seconds.
+pub const MAX_FRAME_DELAY_S: u32 = 60;
+/// Maximum APNG playthrough in seconds: 30 minutes.
+pub const MAX_PLAYTHROUGH_S: u32 = 1800;
 
 /// Upper bound for the png decoder's own allocations. The scanner already caps
 /// images at 33,554,432 pixels, which is 128 MiB as 8-bit RGBA.
@@ -153,18 +153,19 @@ fn check_sample_depth(scan: &PngScan) -> Result<(), ScanError> {
     Ok(())
 }
 
-/// Normalised frame delay in nanoseconds, rounded up (handover §3.1: a zero
-/// numerator means 10 ms, a zero denominator means 100).
-pub fn frame_delay_ns(frame: &FrameControl) -> u128 {
+/// Normalised frame delay as an exact fraction of a second,
+/// `(numerator, denominator)` (handover §3.1: a zero numerator means 10 ms, a
+/// zero denominator means 100).
+pub fn frame_delay(frame: &FrameControl) -> (u32, u32) {
     if frame.delay_num == 0 {
-        return 10_000_000;
+        return (1, 100);
     }
     let denominator = if frame.delay_den == 0 {
         100
     } else {
-        u128::from(frame.delay_den)
+        u32::from(frame.delay_den)
     };
-    (u128::from(frame.delay_num) * 1_000_000_000).div_ceil(denominator)
+    (u32::from(frame.delay_num), denominator)
 }
 
 fn check_apng_structure(scan: &PngScan, frames: u32) -> Result<(), ScanError> {
@@ -175,7 +176,7 @@ fn check_apng_structure(scan: &PngScan, frames: u32) -> Result<(), ScanError> {
     if frames == 0 || usize::try_from(frames).ok() != Some(scan.frames.len()) {
         return Err(malformed);
     }
-    let mut total: u128 = 0;
+    let mut total = ExactSeconds::zero();
     for (index, frame) in scan.frames.iter().enumerate() {
         let right = u64::from(frame.x_offset) + u64::from(frame.width);
         let bottom = u64::from(frame.y_offset) + u64::from(frame.height);
@@ -199,13 +200,13 @@ fn check_apng_structure(scan: &PngScan, frames: u32) -> Result<(), ScanError> {
         if frame.dispose_op > 2 || frame.blend_op > 1 {
             return Err(malformed);
         }
-        let delay = frame_delay_ns(frame);
-        if delay > MAX_FRAME_DELAY_NS {
+        let (numerator, denominator) = frame_delay(frame);
+        if u64::from(numerator) > u64::from(MAX_FRAME_DELAY_S) * u64::from(denominator) {
             return Err((Code::ResourceLimit, "apng.frame_delay"));
         }
-        total += delay;
+        total.add(numerator, denominator);
     }
-    if total > MAX_PLAYTHROUGH_NS {
+    if total.exceeds(MAX_PLAYTHROUGH_S) {
         return Err((Code::ResourceLimit, "apng.playthrough"));
     }
     Ok(())
@@ -449,4 +450,147 @@ fn decode_jpeg_rgba(bytes: &[u8], orientation: u8) -> Result<RgbaImage, ScanErro
         height: u32::try_from(out_height).map_err(|_| JPEG_DATA)?,
         pixels,
     })
+}
+
+/// An exact sum of fractions of a second, `numerator / denominator`, kept with
+/// the least common multiple of the frame denominators as its denominator.
+/// Up to 300 denominators of at most 65,535 can need thousands of bits, so both
+/// parts are little-endian base-2^32 natural numbers. Per-frame rounding is not
+/// used, because it can push an exactly 30-minute playthrough over the limit.
+#[derive(Debug, Clone)]
+pub struct ExactSeconds {
+    numerator: Vec<u32>,
+    denominator: Vec<u32>,
+}
+
+impl ExactSeconds {
+    /// Zero seconds.
+    pub fn zero() -> Self {
+        ExactSeconds {
+            numerator: Vec::new(),
+            denominator: vec![1],
+        }
+    }
+
+    /// Adds `numerator / denominator` seconds. `denominator` must not be zero.
+    pub fn add(&mut self, numerator: u32, denominator: u32) {
+        let remainder = big_rem(&self.denominator, denominator);
+        let common = gcd(remainder, denominator);
+        // New denominator: lcm(Q, d) = Q * (d / g). New numerator: P * (d / g) + n * (Q / g).
+        let scale = denominator / common;
+        let quotient = big_div_exact(&self.denominator, common);
+        self.numerator = big_add(
+            &big_mul(&self.numerator, scale),
+            &big_mul(&quotient, numerator),
+        );
+        self.denominator = big_mul(&self.denominator, scale);
+    }
+
+    /// Whether the sum is strictly greater than `seconds`.
+    pub fn exceeds(&self, seconds: u32) -> bool {
+        big_cmp(&self.numerator, &big_mul(&self.denominator, seconds))
+            == std::cmp::Ordering::Greater
+    }
+}
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+fn trim(mut value: Vec<u32>) -> Vec<u32> {
+    while value.last() == Some(&0) {
+        value.pop();
+    }
+    value
+}
+
+fn big_mul(value: &[u32], factor: u32) -> Vec<u32> {
+    let mut out = Vec::with_capacity(value.len() + 1);
+    let mut carry = 0u64;
+    for &limb in value {
+        let product = u64::from(limb) * u64::from(factor) + carry;
+        out.push(product as u32);
+        carry = product >> 32;
+    }
+    out.push(carry as u32);
+    trim(out)
+}
+
+fn big_add(a: &[u32], b: &[u32]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(a.len().max(b.len()) + 1);
+    let mut carry = 0u64;
+    for index in 0..a.len().max(b.len()) {
+        let sum = u64::from(a.get(index).copied().unwrap_or(0))
+            + u64::from(b.get(index).copied().unwrap_or(0))
+            + carry;
+        out.push(sum as u32);
+        carry = sum >> 32;
+    }
+    out.push(carry as u32);
+    trim(out)
+}
+
+fn big_rem(value: &[u32], divisor: u32) -> u32 {
+    value.iter().rev().fold(0u64, |remainder, &limb| {
+        ((remainder << 32) | u64::from(limb)) % u64::from(divisor)
+    }) as u32
+}
+
+fn big_div_exact(value: &[u32], divisor: u32) -> Vec<u32> {
+    let mut out = vec![0u32; value.len()];
+    let mut remainder = 0u64;
+    for index in (0..value.len()).rev() {
+        let current = (remainder << 32) | u64::from(value[index]);
+        out[index] = (current / u64::from(divisor)) as u32;
+        remainder = current % u64::from(divisor);
+    }
+    trim(out)
+}
+
+fn big_cmp(a: &[u32], b: &[u32]) -> std::cmp::Ordering {
+    a.len()
+        .cmp(&b.len())
+        .then_with(|| a.iter().rev().cmp(b.iter().rev()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ExactSeconds;
+
+    fn sum(parts: &[(u32, u32)]) -> ExactSeconds {
+        let mut total = ExactSeconds::zero();
+        for &(numerator, denominator) in parts {
+            total.add(numerator, denominator);
+        }
+        total
+    }
+
+    #[test]
+    fn thirds_sum_exactly() {
+        // 1/3 + 179/3 = 60 exactly; rounding each third up in nanoseconds gives 60 s + 1 ns.
+        assert!(!sum(&[(1, 3), (179, 3)]).exceeds(60));
+        assert!(sum(&[(1, 3), (179, 3), (1, 65_535)]).exceeds(60));
+    }
+
+    #[test]
+    fn many_coprime_denominators_stay_exact() {
+        // 300 distinct denominators push the common denominator far beyond 128 bits.
+        let parts: Vec<(u32, u32)> = (0..300).map(|index| (1, 65_535 - index)).collect();
+        let total = sum(&parts);
+        assert!(total.exceeds(0));
+        assert!(!total.exceeds(1));
+        let mut doubled = parts.clone();
+        doubled.extend(
+            parts
+                .iter()
+                .map(|&(_, denominator)| (denominator - 1, denominator)),
+        );
+        // Each pair sums to exactly 1 s, so 300 pairs are exactly 300 s.
+        let exact = sum(&doubled);
+        assert!(!exact.exceeds(300));
+        assert!(exact.exceeds(299));
+    }
 }

@@ -40,8 +40,13 @@ jobs:
         run: cargo build --locked --release --workspace
       - name: scene-core has no Wayland, GUI or D-Bus dependency (handover §4.1)
         run: |
-          if cargo tree --locked -p scene-core -e normal,build --prefix none \
-              | grep -Ei 'wayland|smithay|cosmic|iced|winit|wgpu|gtk|zbus|dbus'; then
+          # Capture first: a cargo tree failure inside an `if` pipeline would read as "no match".
+          tree="$(cargo tree --locked -p scene-core -e normal,build --prefix none)"
+          if [ -z "$tree" ]; then
+            echo "::error::cargo tree printed no dependency graph for scene-core"
+            exit 1
+          fi
+          if grep -Ei 'wayland|smithay|cosmic|iced|winit|wgpu|gtk|zbus|dbus' <<<"$tree"; then
             echo "::error::scene-core depends on a Wayland, GUI or D-Bus crate"
             exit 1
           fi

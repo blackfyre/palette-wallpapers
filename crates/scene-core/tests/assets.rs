@@ -483,6 +483,29 @@ fn playthrough_limit_is_thirty_minutes() {
     );
 }
 
+/// Sets the delay of the `nth` fcTL chunk.
+fn set_delay(png: &[u8], nth: usize, numerator: u16, denominator: u16) -> Vec<u8> {
+    edit_chunk(png, b"fcTL", nth, |data| {
+        data[20..22].copy_from_slice(&numerator.to_be_bytes());
+        data[22..24].copy_from_slice(&denominator.to_be_bytes());
+    })
+}
+
+#[test]
+fn playthrough_of_exactly_thirty_minutes_in_thirds_is_accepted() {
+    // 29 x 60/1 + 1/3 + 179/3 = 1800 s exactly. Rounding each frame up to whole
+    // nanoseconds would give 1800 s + 1 ns and reject it.
+    let exact = set_delay(&set_delay(&apng(2, 2, 31, (60, 1)), 29, 1, 3), 30, 179, 3);
+    assert!(inspect(Apng, &exact).is_ok());
+    // 29 x 60/1 + 1/3 + 180/3 = 1800 1/3 s.
+    let over = set_delay(&set_delay(&apng(2, 2, 31, (60, 1)), 29, 1, 3), 30, 180, 3);
+    rejects(
+        inspect(Apng, &over),
+        Code::ResourceLimit,
+        "apng.playthrough",
+    );
+}
+
 #[test]
 fn zero_delay_numerator_normalises_to_ten_ms() {
     let frame = |num, den| FrameControl {
@@ -495,10 +518,10 @@ fn zero_delay_numerator_normalises_to_ten_ms() {
         dispose_op: 0,
         blend_op: 0,
     };
-    assert_eq!(asset::frame_delay_ns(&frame(0, 0)), 10_000_000);
-    assert_eq!(asset::frame_delay_ns(&frame(0, 7)), 10_000_000);
-    assert_eq!(asset::frame_delay_ns(&frame(1, 0)), 10_000_000);
-    assert_eq!(asset::frame_delay_ns(&frame(1, 3)), 333_333_334);
+    assert_eq!(asset::frame_delay(&frame(0, 0)), (1, 100));
+    assert_eq!(asset::frame_delay(&frame(0, 7)), (1, 100));
+    assert_eq!(asset::frame_delay(&frame(1, 0)), (1, 100));
+    assert_eq!(asset::frame_delay(&frame(1, 3)), (1, 3));
 }
 
 #[test]
