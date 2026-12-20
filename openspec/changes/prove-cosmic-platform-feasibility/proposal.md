@@ -25,7 +25,7 @@ None.
 
 ## Impact
 
-- Spike code lives in a non-shipping workspace member and is not packaged.
+- Spike code lives in a non-shipping Cargo workspace under `spikes/g1/` and is not packaged.
 - Outputs: `docs/g1/` evidence reports and the compatibility matrix.
 - Decides whether `add-gpu-renderer` surface adapters, `add-background-service` session integration and `add-release-packaging` can proceed. The scene core, the IPC contract and the standalone preview do not depend on this change, but cannot satisfy G1.
 - Open decisions stay open: cosmic-bg fork versus upstream support, final package ownership, app ID, name and distribution channel (handover §6, §6.1, §8). The licence is settled as MIT. cosmic-bg-derived files would keep MPL-2.0 per file.

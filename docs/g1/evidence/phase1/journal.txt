@@ -1,0 +1,15 @@
+# lines matching /Protocol error [0-9]+ on object wl_shm_pool@/ omitted: 717498
+2026-12-20T21:07:18+01:00 host cosmic-session[2390452]: 2026-12-20T20:07:18.149079Z  WARN cosmic_notifications_util: Unknown hint: x-kde-eventId
+2026-12-20T21:07:18+01:00 host cosmic-session[2390452]: 2026-12-20T20:07:18.149088Z  WARN cosmic_notifications_util: Unknown hint: x-kdeconnect-source-device
+2026-12-20T21:07:18+01:00 host cosmic-session[2390452]: 2026-12-20T20:07:18.149503Z  WARN cosmic_notifications_util: Unknown hint: x-kde-origin-name
+2026-12-20T21:07:18+01:00 host cosmic-session[2390452]: 2026-12-20T20:07:18.149507Z  WARN cosmic_notifications_util: Unknown hint: x-kde-appname
+2026-12-20T21:08:13+01:00 host cosmic-session[2390452]: 2026-12-20T20:08:13.296870Z  WARN cosmic_notifications_util: Unknown hint: x-kde-origin-name
+2026-12-20T21:08:13+01:00 host cosmic-session[2390452]: 2026-12-20T20:08:13.297384Z  WARN cosmic_notifications_util: Invalid image data: Invalid ImageData: data length does not match width * height * channels
+2026-12-20T21:08:13+01:00 host cosmic-session[2390452]: 2026-12-20T20:08:13.297395Z  WARN cosmic_notifications_util: Unknown hint: x-kde-appname
+2026-12-20T21:08:13+01:00 host cosmic-session[2390452]: 2026-12-20T20:08:13.297401Z  WARN cosmic_notifications_util: Unknown hint: x-kde-eventId
+2026-12-20T21:08:13+01:00 host cosmic-session[2390452]: 2026-12-20T20:08:13.297405Z  WARN cosmic_notifications_util: Unknown hint: x-kdeconnect-source-device
+2026-12-20T21:08:15+01:00 host cosmic-session[2390452]: 2026-12-20T20:08:15.164744Z  WARN cosmic_notifications_util: Unknown hint: x-kde-origin-name
+2026-12-20T21:08:15+01:00 host cosmic-session[2390452]: 2026-12-20T20:08:15.164756Z  WARN cosmic_notifications_util: Unknown hint: x-kde-eventId
+2026-12-20T21:08:15+01:00 host cosmic-session[2390452]: 2026-12-20T20:08:15.165605Z  WARN cosmic_notifications_util: Unknown hint: x-kdeconnect-source-device
+2026-12-20T21:08:15+01:00 host cosmic-session[2390452]: 2026-12-20T20:08:15.165610Z  WARN cosmic_notifications_util: Unknown hint: x-kde-appname
+2026-12-20T21:08:24+01:00 host cosmic-session[2390452]: 2026-12-20T20:08:24.312123Z  WARN cosmic_notifications_util: Unknown hint: sender-pid

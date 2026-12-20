@@ -1,0 +1,23 @@
+date_utc: 2026-12-20T19:55:08Z
+kernel: 7.3.8-200.fc44.x86_64
+kernel_build: #1 SMP PREEMPT_DYNAMIC Sun Dec  6 18:00:04 UTC 2026
+rpm: cosmic-session-1.12.0-2.fc44.x86_64
+rpm: cosmic-bg-1.12.0-2.fc44.x86_64
+rpm: cosmic-comp-1.12.0-2.fc44.x86_64
+rpm: cosmic-panel-1.12.0-2.fc44.x86_64
+rpm: cosmic-greeter-1.12.0-2.fc44.x86_64
+rpm: cosmic-randr-1.12.0-2.fc44.x86_64
+rpm: mesa-vulkan-drivers-26.3.2-3.fc44.x86_64 mesa-vulkan-drivers-26.3.2-3.fc44.i686
+rpm: mesa-dri-drivers-26.3.2-3.fc44.x86_64 mesa-dri-drivers-26.3.2-3.fc44.i686
+rpm: vulkan-loader-1.4.341.0-1.fc44.x86_64 vulkan-loader-1.4.341.0-1.fc44.i686
+rpm: libwayland-client-1.26.0-1.fc44.x86_64 libwayland-client-1.26.0-1.fc44.i686
+rpm: intel-gpu-firmware-20261124-1.fc44.noarch
+rpm: linux-firmware-20261124-1.fc44.noarch
+rpm: systemd-259.10-1.fc44.x86_64
+cosmic_bg_processes: 1
+cosmic_bg_exe: pid=2699520 exe=/usr/bin/cosmic-bg
+shadow_binary: none
+display_dp1:
+    Scale: 100%
+    Transform: normal
+      3440x1440 @  59.973 Hz (current) (preferred)
