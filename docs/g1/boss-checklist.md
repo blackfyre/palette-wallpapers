@@ -22,7 +22,7 @@ General rules:
 
 No desktop change. An agent can run these steps before the sessions.
 
-1. Fetch the branch: `git -C ~/Projects/blackfyre/palette-wallpapers fetch origin`
+1. Fetch from GitHub: `git -C ~/Projects/blackfyre/palette-wallpapers fetch origin`
    - Undo: none needed.
 2. Check out the spike at `origin/main`: `git -C ~/Projects/blackfyre/palette-wallpapers switch --detach origin/main`
    - Undo: `git -C ~/Projects/blackfyre/palette-wallpapers switch -`
