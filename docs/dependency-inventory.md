@@ -20,6 +20,7 @@ Handover §5 prohibits these categories in the workspace, directly or transitive
 |---|---|---|---|
 | Rust toolchain with `rustfmt` and `clippy` | 1.100.1 | `rust-toolchain.toml` | Build, format and lint (handover §4.2). |
 | `cargo-deny` | 0.22.3 | CI only, `.github/workflows/ci.yml` | Vulnerability, licence, ban and source checks over the locked graph (ADR 0061, items 1 to 3). |
+| Python 3.11 or later, standard library only | Provided by the CI runner | CI only, `scripts/check-workspace-policy.py` | Check that every workspace package inherits the workspace lints and declares MIT. |
 | `actions/checkout` | v7.0.1, pinned by commit | CI only | Check out the repository. |
 | `taiki-e/install-action` | v2.91.5, pinned by commit | CI only | Install a checksum-verified `cargo-deny` binary instead of compiling it on every run. |
 

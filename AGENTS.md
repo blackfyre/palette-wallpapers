@@ -39,6 +39,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --release --workspace
 cargo deny --locked check   # vulnerability, licence, ban and source checks (deny.toml)
+python3 scripts/check-workspace-policy.py   # every member inherits workspace lints and is MIT
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of these. The toolchain comes from `rust-toolchain.toml`; an exported `RUSTUP_TOOLCHAIN` overrides it, so unset that variable. Record every direct dependency in `docs/dependency-inventory.md`.

@@ -14,8 +14,10 @@ yanked = "deny"
 ignore = []
 
 [licenses]
-# The project is MIT. MPL-2.0 is admitted because files derived from cosmic-bg keep
-# MPL-2.0 per file (establish-rust-workspace design, Licence decision).
+# The project is MIT. MPL-2.0 is admitted for third-party crates, and because files
+# derived from cosmic-bg keep MPL-2.0 per file (establish-rust-workspace design,
+# Licence decision). Workspace packages must declare exactly MIT; CI enforces that
+# with scripts/check-workspace-policy.py, which this allow-list cannot express.
 allow = [
     "MIT",
     "Apache-2.0",
@@ -30,7 +32,7 @@ allow = [
 confidence-threshold = 0.93
 exceptions = []
 unused-allowed-license = "allow"
-# Workspace crates are checked too, so each must declare MIT.
+# Workspace crates are checked too.
 
 [bans]
 multiple-versions = "warn"
