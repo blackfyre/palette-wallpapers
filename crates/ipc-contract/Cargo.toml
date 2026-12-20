@@ -1,0 +1,20 @@
+[package]
+name = "ipc-contract"
+version = "0.0.0"
+description = "Versioned v1 D-Bus contract shared by the background service, applet and library window: DTOs, envelope, errors and signatures."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+zbus = { version = "6.5.0", default-features = false, features = ["tokio", "proxy", "service"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["macros", "rt", "net"] }
+zbus = { version = "6.5.0", default-features = false, features = ["tokio", "proxy", "service", "p2p"] }
