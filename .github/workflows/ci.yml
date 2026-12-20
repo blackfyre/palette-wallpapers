@@ -28,6 +28,8 @@ jobs:
           persist-credentials: false
       - name: Install the pinned toolchain from rust-toolchain.toml
         run: rustup toolchain install
+      - name: System libraries for libcosmic (as libcosmic's own CI installs)
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev
       - name: Workspace policy (inherited lints, MIT licence per package)
         run: python3 scripts/check-workspace-policy.py
       - name: cargo fmt --check
@@ -50,6 +52,28 @@ jobs:
             echo "::error::scene-core depends on a Wayland, GUI or D-Bus crate"
             exit 1
           fi
+
+      - name: Only palette-wallpapers-ui links the GPL-3.0-only COSMIC panel crates (issue 38)
+        run: |
+          members="$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[].name')"
+          if [ -z "$members" ]; then
+            echo "::error::cargo metadata printed no workspace members"
+            exit 1
+          fi
+          bad=0
+          for member in $members; do
+            [ "$member" = palette-wallpapers-ui ] && continue
+            tree="$(cargo tree --locked -p "$member" -e normal,build --prefix none)"
+            if [ -z "$tree" ]; then
+              echo "::error::cargo tree printed no dependency graph for $member"
+              exit 1
+            fi
+            if grep -E '^(cosmic-panel-config|xdg-shell-wrapper-config) ' <<<"$tree"; then
+              echo "::error::$member links a GPL-3.0-only COSMIC panel crate"
+              bad=1
+            fi
+          done
+          exit $bad
 
   supply-chain:
     name: Vulnerability, licence, ban and source checks
