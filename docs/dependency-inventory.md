@@ -28,12 +28,22 @@ Handover §5 prohibits these categories in the workspace, directly or transitive
 
 | Crate | Used by | Purpose | ADR 0044 justification |
 |---|---|---|---|
+| `serde` | `scene-core` | Derive JSON serialisation for generated manifests; drives the strict-parsing visitor. | Named by handover §4.2 for the manifest. Maintained by the Rust ecosystem's core serialisation project; not reasonably small. |
+| `serde_json` | `scene-core` | Tokenise manifest JSON and serialise generated manifests. | Named by handover §4.2. A correct JSON tokeniser with number edge cases is not reasonably small. |
+| `png` | `scene-core` | Decode PNG and APNG image data and verify CRCs and compression. | Named by handover §4.2, which forbids implementing PNG from scratch. Maintained by the image-rs organisation. |
+| `zune-jpeg` | `scene-core` | Decode baseline and progressive JPEG to verify image data and expand to RGBA. | Handover §4.2 allows "a sufficiently narrow existing decoder"; `zune-jpeg` is the JPEG decoder that the `image` crate itself uses, without the rest of `image`. Default features are off, so it builds without its SIMD intrinsics. |
+| `zune-core` | `scene-core` | Decoder options and byte-cursor types that the `zune-jpeg` API requires. | Required by `zune-jpeg`'s public API; same maintainer. |
+| `rustix` | `scene-core` | `openat`, `fstatat` and `fstat` for descriptor-relative, symlink-refusing file access (handover §5). | The standard library has no stable `openat`, and the workspace forbids `unsafe` code. Maintained by the Bytecode Alliance. Only the `fs` and `std` features are enabled. |
 
-None yet.
+The JPEG marker scan, the minimal EXIF reader and the PNG chunk scanner are in-house (ADR 0044, item 2): each is a few hundred lines of bounded parsing, and they enforce the handover limits before a decoder allocates anything.
 
 ## Development dependencies
 
 | Crate | Used by | Purpose | ADR 0044 justification |
 |---|---|---|---|
+| `jsonschema` | `scene-core` tests | Run every manifest fixture through the shipped `scene-v1.schema.json` and compare with the runtime structural checks (handover §3.4: "test them together"). | A Draft 2020-12 evaluator is not reasonably small, and an independent implementation is the point of the agreement test. Default features are off, which removes its HTTP retrieval. Test-only: not in any shipped binary. |
+| `serde_json` | `scene-validator` tests | Edit fixture manifests in the command's integration tests. | Already a runtime dependency of `scene-core`. |
 
-None yet.
+## Release age
+
+ADR 0061, item 6, asks that non-security updates do not adopt a version published within the last 7 days. On 20 December 2026 the newest `zune-jpeg` (0.5.17), `zune-core` (0.5.5) and `jsonschema` (0.67.0) were younger than that, so `Cargo.lock` pins `zune-jpeg` 0.5.15, `zune-core` 0.5.4 and `jsonschema` 0.65.0. The release age of transitive dependencies was not checked.

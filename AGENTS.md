@@ -13,7 +13,7 @@ The project is free and open source software under the MIT licence (`LICENSE`).
 
 ## Status
 
-The Cargo workspace, toolchain pin and CI checks exist (OpenSpec change `establish-rust-workspace`). No product behaviour is implemented, and no product gate has been run.
+The Cargo workspace, toolchain pin and CI checks exist (OpenSpec change `establish-rust-workspace`). The scene manifest and asset validation, the shipped schema (`schema/scene-v1.schema.json`) and the `scene-validate` command exist (OpenSpec change `add-scene-manifest-validation`, gates G2 and G11 in part). No rendering, service, IPC or UI is implemented, and G1 has not been run.
 
 Build order from the handover (§7):
 
