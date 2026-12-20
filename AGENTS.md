@@ -1,0 +1,45 @@
+# Palette Wallpapers
+
+A native COSMIC panel applet, with a background service and renderer, for still and animated wallpapers on Linux/Wayland. True colour cycling of indexed PNG artwork is a first-class feature. "Palette Wallpapers" is a working title, not the product name.
+
+This project follows the VeryCreatives architecture framework.
+
+## Source of truth
+
+- **Handover specification v0.3** (20 December 2026): `docs/handover/palette-wallpapers-handover-v0.3.html`. Open it in a browser; it holds the wireframes, scene manifest (Appendix A), IPC contract, gates G1 to G11 and the VeryADR decision record.
+- Turn the handover into OpenSpec specifications and changes before implementing. Where an OpenSpec specification and the handover disagree, surface the conflict.
+
+## Status
+
+Empty repository. Nothing is implemented, and no gate has been run.
+
+Build order from the handover (§7):
+
+1. G1 platform feasibility spike on real Fedora 44 / COSMIC. Make no installation or production changes to the desktop without the boss's permission.
+2. Scene schema and scene core, with deterministic CPU fixtures.
+3. GPU backend.
+4. Service, persistence contracts and recovery.
+5. Applet and library UI, then package delivery.
+
+The preview and scene core can proceed independently of G1, but cannot satisfy it.
+
+## Workflow
+
+- The project uses **OpenSpec**. Specifications live in `openspec/specs/`, changes in `openspec/changes/`. Propose new behaviour as an OpenSpec change before implementing it.
+- Rust, one Cargo workspace with a committed `Cargo.lock` and a pinned `rust-toolchain.toml` (handover §4.2).
+
+## Checks (handover G8)
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --workspace
+```
+
+## Constraints
+
+- Local-only: no telemetry, no network listener, no automatic network traffic.
+- Never kill or replace `cosmic-bg` or other distribution-owned executables, and never alter the system session, without a separate decision by the boss (handover §6).
+- Treat manifests, image bytes and imported paths as hostile input (handover §5).
+- Heavy test containers on this machine run with memory limits.
+- Target browsers for any web tooling are Chrome and Firefox only.
