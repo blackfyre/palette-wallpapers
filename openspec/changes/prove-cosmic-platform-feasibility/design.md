@@ -4,6 +4,10 @@
 
 Handover §6 lists the known constraint (cosmic-session starts cosmic-bg, layer-shell ordering within one layer is undefined, Waywallen issue #99 demonstrates the race). Handover §4.2 states that wgpu is not yet a proven COSMIC wallpaper backend. The SCTK wgpu example uses xdg-shell, so it does not prove layer-shell presentation (handover §9).
 
+Target system, as confirmed by the boss on 2026-12-20 and recorded in `docs/g1/compatibility-matrix.md`: Fedora 44, COSMIC 1.12.0-2.fc44, Wayland session, kernel 7.3.8-200.fc44, Mesa 26.3.2, Intel Arc Pro B50. The workstation has one display (DP-1, 3440 × 1440). The boss must source a second display.
+
+Source inspection of cosmic-session and cosmic-bg at tag `epoch-1.12.0` is in `docs/g1/ownership-candidates.md`. The test plan is `docs/g1/test-plan.md`.
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -24,6 +28,8 @@ Handover §6 lists the known constraint (cosmic-session starts cosmic-bg, layer-
   A separate background daemon competing on the same layer is excluded by §6.
 - **Isolated experiments only.** Any experiment that would change the installed session, replace a binary or alter the session start-up runs only after the boss approves it in writing. Where possible, use a separate test user account or a disposable test installation.
 - **Prototype stack.** smithay-client-toolkit and wayland-client for the layer surface, wgpu with WGSL for presentation (handover §4.2). Raw Vulkan only if the prototype identifies a concrete wgpu limitation.
+- **Single display now, second display deferred.** Every G1 check is classed as "single display, runs now" or "needs second display, deferred". Deferred checks are simultaneous native and managed outputs, distinct scale and refresh, removal or hotplug of one output while another continues, and the per-output independence of ownership, rotation, lock and uninstall. Single-display checks run first. A single-display pass is partial evidence. G1 passes only after every deferred check has passed, and until then the decision record states G1 as incomplete. The requirements do not change.
+- **Test account for ownership tests.** cosmic-session 1.12.0 starts `cosmic-bg` by name through `PATH`, and `~/.local/bin` precedes `/usr/bin` in a Fedora user's session `PATH`. Ownership tests therefore run in a separate test account with the candidate in that account's `~/.local/bin`. No distribution file changes. The package-replacement variant runs only on a disposable install. Both need the boss's permission.
 - **Recording.** Each run records version set, hardware, steps, observed result and remaining limitation in `docs/g1/` (handover §7, last paragraph).
 
 ## Risks / Trade-offs
@@ -31,6 +37,8 @@ Handover §6 lists the known constraint (cosmic-session starts cosmic-bg, layer-
 - [No supported ownership mechanism exists] → G1 fails. Stop desktop activation work and keep only the standalone preview and core (handover §6).
 - [Experiments could disturb the user's desktop] → Permission gate before each intrusive step; prefer a test account. Never repeatedly kill cosmic-bg.
 - [wgpu cannot present on a layer surface correctly] → Record the limitation; evaluate raw Vulkan as the fallback named in §4.2.
+- [The second display arrives late] → Single-display work proceeds, but G1 stays incomplete and activation-dependent work stays blocked until the deferred checks pass.
+- [A reboot changes the version set] → Kernel 7.3.9 is installed while 7.3.8 runs. Record `uname -r` at every session and rerun completed steps if a version changes.
 - [Results hold only for one version set] → Declare support only for verified combinations (handover §6.1).
 
 ## Open Questions
