@@ -11,7 +11,25 @@ all-features = true
 # and an expiry date of at most 90 days (ADR 0061, item 3).
 unmaintained = "all"
 yanked = "deny"
-ignore = []
+# Interim decision on issue #38 (20 December 2026, pending the boss): each entry below
+# comes from libcosmic at the COSMIC 1.12.0 pin (be7937d5) that the UI crate needs.
+# Owner: blackfyre (maintainer). Expiry: 2027-03-20 (90 days); remove or renew then.
+ignore = [
+    # paste 1.0.15: libcosmic 1.12.0 pin, through wgpu-hal and metal (macOS targets only).
+    { id = "RUSTSEC-2024-0436", reason = "libcosmic 1.12.0 pin; owner blackfyre (maintainer); expires 2027-03-20 (#38)" },
+    # ttf-parser 0.25.1: libcosmic 1.12.0 pin, through cosmic-text and fontdb.
+    { id = "RUSTSEC-2026-0192", reason = "libcosmic 1.12.0 pin; owner blackfyre (maintainer); expires 2027-03-20 (#38)" },
+    # rustybuzz 0.20.1: libcosmic 1.12.0 pin, through iced_tiny_skia, resvg and usvg.
+    { id = "RUSTSEC-2026-0206", reason = "libcosmic 1.12.0 pin; owner blackfyre (maintainer); expires 2027-03-20 (#38)" },
+    # zvariant 5.15.1: libcosmic 1.12.0 pin, through the accesskit accessibility stack (zbus 5).
+    { id = "RUSTSEC-2026-0370", reason = "libcosmic 1.12.0 pin; owner blackfyre (maintainer); expires 2027-03-20 (#38)" },
+    # zbus_names 4.3.5: libcosmic 1.12.0 pin, through the accesskit accessibility stack (zbus 5).
+    { id = "RUSTSEC-2026-0371", reason = "libcosmic 1.12.0 pin; owner blackfyre (maintainer); expires 2027-03-20 (#38)" },
+    # zvariant_derive 5.15.1: libcosmic 1.12.0 pin, through the accesskit accessibility stack (zbus 5).
+    { id = "RUSTSEC-2026-0372", reason = "libcosmic 1.12.0 pin; owner blackfyre (maintainer); expires 2027-03-20 (#38)" },
+    # basic-toml 0.1.10: libcosmic 1.12.0 pin, through i18n-embed-fl and i18n-config.
+    { id = "RUSTSEC-2026-0374", reason = "libcosmic 1.12.0 pin; owner blackfyre (maintainer); expires 2027-03-20 (#38)" },
+]
 
 [licenses]
 # The project is MIT. MPL-2.0 is admitted for third-party crates, and because files
@@ -30,9 +48,69 @@ allow = [
     "MPL-2.0",
 ]
 confidence-threshold = 0.93
-exceptions = []
+# Per-crate exceptions; interim decision on issue #38 (pending the boss).
+#
+# GPL-3.0-only: the libcosmic `applet` feature links cosmic-panel-config and
+# xdg-shell-wrapper-config from pop-os/cosmic-panel. MIT is GPL-3.0-compatible, so the
+# source stays MIT, but a distributed applet or library binary (package
+# palette-wallpapers-ui) carries GPL-3.0-only obligations from these two crates. The
+# service, scene core and contract binaries do not link them; CI checks that only
+# palette-wallpapers-ui depends on them.
+exceptions = [
+    { crate = "cosmic-panel-config", allow = ["GPL-3.0-only"] },
+    { crate = "xdg-shell-wrapper-config", allow = ["GPL-3.0-only"] },
+    # Permissive licences outside the allow-list, through libcosmic at the 1.12.0 pin.
+    { crate = "almost", allow = ["CC0-1.0"] },
+    { crate = "hexf-parse", allow = ["CC0-1.0"] },
+    { crate = "notify", allow = ["CC0-1.0"] },
+    { crate = "apply", allow = ["Unlicense"] },
+    { crate = "clipboard-win", allow = ["BSL-1.0"] },
+    { crate = "error-code", allow = ["BSL-1.0"] },
+]
 unused-allowed-license = "allow"
 # Workspace crates are checked too.
+
+# Git crates whose manifests have no `license` field. Each expression is the licence of
+# the repository that the crate comes from, at the pinned commit.
+[[licenses.clarify]]
+crate = "cosmic-panel-config"
+expression = "GPL-3.0-only"
+license-files = []
+
+[[licenses.clarify]]
+crate = "xdg-shell-wrapper-config"
+expression = "GPL-3.0-only"
+license-files = []
+
+[[licenses.clarify]]
+crate = "cosmic-config"
+expression = "MPL-2.0"
+license-files = []
+
+[[licenses.clarify]]
+crate = "cosmic-config-derive"
+expression = "MPL-2.0"
+license-files = []
+
+[[licenses.clarify]]
+crate = "cosmic-theme"
+expression = "MPL-2.0"
+license-files = []
+
+[[licenses.clarify]]
+crate = "iced_accessibility"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "dnd@0.1.0"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "mime@0.1.0"
+expression = "MIT"
+license-files = []
 
 [bans]
 multiple-versions = "warn"
@@ -62,4 +140,21 @@ deny = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# COSMIC crates that libcosmic and the panel applet template use, at the revisions that
+# cosmic-applets epoch-1.12.0 locks (handover §4.2; docs/dependency-inventory.md).
+# Cargo.lock pins each to one commit and CI builds with --locked.
+allow-git = [
+    "https://github.com/pop-os/libcosmic",
+    "https://github.com/pop-os/cosmic-panel",
+    "https://github.com/pop-os/cosmic-protocols",
+    "https://github.com/pop-os/cosmic-settings-daemon",
+    "https://github.com/pop-os/dbus-settings-bindings",
+    "https://github.com/pop-os/freedesktop-icons",
+    "https://github.com/pop-os/smithay-clipboard",
+    "https://github.com/pop-os/softbuffer",
+    "https://github.com/pop-os/window_clipboard.git",
+    "https://github.com/pop-os/winit.git",
+    "https://github.com/wash2/accesskit",
+    "https://github.com/iced-rs/cryoglyph.git",
+    "https://github.com/jackpot51/rust-atomicwrites",
+]

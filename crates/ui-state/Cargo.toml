@@ -1,0 +1,15 @@
+[package]
+name = "ui-state"
+version = "0.0.0"
+description = "Client-side state for the applet and library window: confirmed snapshot, pending flags, targets, drafts, gallery paging, preview loop and import jobs. No GUI dependency."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ipc-contract = { path = "../ipc-contract" }

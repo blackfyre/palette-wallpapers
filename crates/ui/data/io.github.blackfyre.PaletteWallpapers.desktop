@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Wallpaper Library
+Comment=Import, preview and apply still and animated wallpapers
+Exec=palette-wallpapers-library
+Icon=preferences-desktop-wallpaper-symbolic
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=Wallpaper;Background;Colour cycling;Palette;
+StartupNotify=true
