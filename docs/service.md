@@ -28,7 +28,7 @@
 
 ## Logs
 
-The service writes one structured line per event to standard error, which the systemd unit sends to the journal: `journalctl --user -u palette-wallpapers.service`.
+The service writes one structured line per event to standard error, which the systemd unit sends to the journal: `journalctl --user -u palette-wallpapers.service`. `event=start` is logged once the service is on the bus and ready. `event=stop` gives the reason: `signal` (SIGTERM or Ctrl+C) or `bus` (the session bus connection closed). In both cases the service releases the writer lock before it exits (issue #42).
 
 ## Known limitations
 

@@ -145,10 +145,6 @@ async fn run() -> Result<(), &'static str> {
         }
     }
     let _ = conn_cell.set(conn.clone());
-    diag::log(
-        "start",
-        &[("writer", if lock.is_some() { "yes" } else { "no" })],
-    );
     let events = core.lock().await.take_events();
     service::emit(&conn_cell, events).await;
 
@@ -157,7 +153,12 @@ async fn run() -> Result<(), &'static str> {
     let mut tick = tokio::time::interval(TICK);
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|_| "signal")?;
-    loop {
+    // Logged once every subscription exists, so the line also means "ready".
+    diag::log(
+        "start",
+        &[("writer", if lock.is_some() { "yes" } else { "no" })],
+    );
+    let reason = loop {
         tokio::select! {
             _ = tick.tick() => {
                 let events = {
@@ -168,20 +169,25 @@ async fn run() -> Result<(), &'static str> {
                 };
                 service::emit(&conn_cell, events).await;
             }
-            Some(change) = owners.next() => {
-                if let Ok(args) = change.args()
-                    && args.new_owner().is_none()
-                    && args.name().starts_with(':')
-                {
-                    core.lock().await.peer_gone(args.name());
+            change = owners.next() => match change {
+                Some(change) => {
+                    if let Ok(args) = change.args()
+                        && args.new_owner().is_none()
+                        && args.name().starts_with(':')
+                    {
+                        core.lock().await.peer_gone(args.name());
+                    }
                 }
-            }
-            _ = term.recv() => break,
-            _ = tokio::signal::ctrl_c() => break,
+                // The signal stream ends when the bus connection closes. The service is
+                // session-scoped, so it stops and releases the writer lock (issue #42).
+                None => break "bus",
+            },
+            _ = term.recv() => break "signal",
+            _ = tokio::signal::ctrl_c() => break "signal",
         }
-    }
+    };
     drop(lock);
-    diag::log("stop", &[("reason", "signal")]);
+    diag::log("stop", &[("reason", reason)]);
     Ok(())
 }
 
