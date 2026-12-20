@@ -9,18 +9,19 @@
 
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Mutex;
 
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
+use crate::error::ErrorCode;
 use crate::error::{ArgError, Error};
 use crate::ids::{JobId, PreviewId, ReferenceId, RequestId, WallpaperId};
 use crate::requests::{
     self, Apply, ClearOverride, GetPoster, ListWallpapers, Remove, RestoreNative, SetPlayback,
     SetScaling, StartImport,
 };
-use crate::responses::{Job, Status, WallpaperPage};
+use crate::responses::{Job, Output, Status, Wallpaper, WallpaperPage};
 use crate::values::{
     Field, Fps, ImportKind, PlaybackMode, ProfilePatch, Revision, Scaling, Sort, SpeedMilli,
     Target, opt,
@@ -58,8 +59,13 @@ impl Peer {
 
 /// Service-side behaviour behind the interface. Every request is already validated.
 pub trait Handler: Send + Sync + 'static {
-    /// A fresh diagnostics reference for an `InvalidArgument` error raised by the binding.
+    /// A fresh diagnostics reference for an error raised by the binding.
     fn new_reference(&self) -> ReferenceId;
+    /// Called when a handler response breaks the contract and is replaced by `Unavailable`
+    /// under `reference`. The service records it in local diagnostics.
+    fn response_rejected(&self, method: &'static str, field: &ArgError, reference: &ReferenceId) {
+        let _ = (method, field, reference);
+    }
     /// GetStatus.
     fn get_status(&self, peer: Peer) -> impl Future<Output = Reply<Status>> + Send;
     /// ListWallpapers.
@@ -147,11 +153,49 @@ fn finish<D, W: zbus::Type>(
         .map_err(|arg| Envelope::failure(Error::invalid_argument(handler.new_reference(), arg)))
 }
 
-fn wrap<T, W: zbus::Type>(
+/// Converts a handler reply to the wire and checks it with the client-side rules. A value that
+/// still breaks the contract is replaced by `Unavailable`, so the service never sends a
+/// response that its clients would reject as a contract violation.
+fn respond<H: Handler, T, W: zbus::Type>(
+    handler: &H,
+    method: &'static str,
     reply: Reply<T>,
-    map: impl FnOnce(T) -> W,
+    to_wire: impl FnOnce(T) -> W,
+    check: impl FnOnce(&W) -> Result<(), ArgError>,
 ) -> Result<Envelope<W>, TransportError> {
-    Ok(Envelope::from_result(reply?.map(map)))
+    let rejected = |arg: ArgError| {
+        let reference = handler.new_reference();
+        handler.response_rejected(method, &arg, &reference);
+        Envelope::failure(Error::new(ErrorCode::Unavailable, reference))
+    };
+    match reply? {
+        Ok(value) => {
+            let wire = to_wire(value);
+            Ok(match check(&wire) {
+                Ok(()) => Envelope::success(wire),
+                Err(arg) => rejected(arg),
+            })
+        }
+        Err(error) => {
+            let wire = ErrorWire::from(error);
+            Ok(match Error::try_from(wire.clone()) {
+                Ok(_) => Envelope {
+                    ok: Vec::new(),
+                    err: vec![wire],
+                },
+                Err(arg) => rejected(arg.within("err")),
+            })
+        }
+    }
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn no_check<W>(_: &W) -> Result<(), ArgError> {
+    Ok(())
+}
+
+fn job_check(w: &JobWire) -> Result<(), ArgError> {
+    Job::try_from(w.clone()).map(|_| ())
 }
 
 macro_rules! validate {
@@ -169,10 +213,16 @@ impl<H: Handler> Server<H> {
         &self,
         #[zbus(header)] header: Header<'_>,
     ) -> Result<Envelope<StatusWire>, TransportError> {
-        wrap(
-            self.handler.get_status(Peer::from_header(&header)).await,
-            Into::into,
-        )
+        let h = &*self.handler;
+        let reply = h.get_status(Peer::from_header(&header)).await.map(|r| {
+            r.map(|mut status| {
+                status.outputs.iter_mut().for_each(Output::normalise);
+                status
+            })
+        });
+        respond(h, "GetStatus", reply, StatusWire::from, |w| {
+            Status::try_from(w.clone()).map(|_| ())
+        })
     }
 
     async fn list_wallpapers(
@@ -185,10 +235,19 @@ impl<H: Handler> Server<H> {
     ) -> Result<Envelope<WallpaperPageWire>, TransportError> {
         let h = &*self.handler;
         let req = validate!(h, ListWallpapers::from_wire(revision, &sort, offset, limit));
-        wrap(
-            h.list_wallpapers(Peer::from_header(&header), req).await,
-            Into::into,
-        )
+        let (offset, limit, revision) = (req.offset, req.limit, req.revision.clone());
+        let reply = h
+            .list_wallpapers(Peer::from_header(&header), req)
+            .await
+            .map(|r| {
+                r.map(|mut page| {
+                    page.entries.iter_mut().for_each(Wallpaper::normalise);
+                    page
+                })
+            });
+        respond(h, "ListWallpapers", reply, WallpaperPageWire::from, |w| {
+            WallpaperPage::try_from(w.clone())?.check_against(offset, limit, &revision)
+        })
     }
 
     async fn get_poster(
@@ -200,7 +259,14 @@ impl<H: Handler> Server<H> {
     ) -> Result<Envelope<Frame>, TransportError> {
         let h = &*self.handler;
         let req = validate!(h, GetPoster::from_wire(&id, box_width, box_height));
-        wrap(h.get_poster(Peer::from_header(&header), req).await, |f| f)
+        let reply = h.get_poster(Peer::from_header(&header), req).await;
+        respond(
+            h,
+            "GetPoster",
+            reply,
+            |f| f,
+            |f: &Frame| f.check_poster(box_width, box_height),
+        )
     }
 
     async fn begin_preview(
@@ -210,10 +276,8 @@ impl<H: Handler> Server<H> {
     ) -> Result<Envelope<String>, TransportError> {
         let h = &*self.handler;
         let id = validate!(h, requests::wallpaper_id(&id, "id"));
-        wrap(
-            h.begin_preview(Peer::from_header(&header), id).await,
-            PreviewId::into_string,
-        )
+        let reply = h.begin_preview(Peer::from_header(&header), id).await;
+        respond(h, "BeginPreview", reply, PreviewId::into_string, no_check)
     }
 
     async fn get_preview_frame(
@@ -224,11 +288,16 @@ impl<H: Handler> Server<H> {
     ) -> Result<Envelope<Opt<Frame>>, TransportError> {
         let h = &*self.handler;
         let id = validate!(h, requests::preview_id(&preview_id));
-        wrap(
-            h.get_preview_frame(Peer::from_header(&header), id, after_sequence)
-                .await,
-            opt,
-        )
+        let reply = h
+            .get_preview_frame(Peer::from_header(&header), id, after_sequence)
+            .await;
+        respond(h, "GetPreviewFrame", reply, opt, |o: &Opt<Frame>| {
+            match o.as_slice() {
+                [] => Ok(()),
+                [f] => f.check_preview(after_sequence),
+                _ => Err(ArgError::at("ok")),
+            }
+        })
     }
 
     async fn end_preview(
@@ -238,9 +307,8 @@ impl<H: Handler> Server<H> {
     ) -> Result<Envelope<Unit>, TransportError> {
         let h = &*self.handler;
         let id = validate!(h, requests::preview_id(&preview_id));
-        wrap(h.end_preview(Peer::from_header(&header), id).await, |()| {
-            true
-        })
+        let reply = h.end_preview(Peer::from_header(&header), id).await;
+        respond(h, "EndPreview", reply, |()| true, no_check)
     }
 
     async fn start_import(
@@ -252,10 +320,8 @@ impl<H: Handler> Server<H> {
     ) -> Result<Envelope<String>, TransportError> {
         let h = &*self.handler;
         let req = validate!(h, StartImport::from_wire(&request_id, &kind, &local_path));
-        wrap(
-            h.start_import(Peer::from_header(&header), req).await,
-            JobId::into_string,
-        )
+        let reply = h.start_import(Peer::from_header(&header), req).await;
+        respond(h, "StartImport", reply, JobId::into_string, no_check)
     }
 
     async fn get_import_job(
@@ -265,10 +331,8 @@ impl<H: Handler> Server<H> {
     ) -> Result<Envelope<JobWire>, TransportError> {
         let h = &*self.handler;
         let id = validate!(h, requests::job_id(&job_id));
-        wrap(
-            h.get_import_job(Peer::from_header(&header), id).await,
-            Into::into,
-        )
+        let reply = h.get_import_job(Peer::from_header(&header), id).await;
+        respond(h, "GetImportJob", reply, JobWire::from, job_check)
     }
 
     async fn cancel_import(
@@ -278,10 +342,8 @@ impl<H: Handler> Server<H> {
     ) -> Result<Envelope<JobWire>, TransportError> {
         let h = &*self.handler;
         let id = validate!(h, requests::job_id(&job_id));
-        wrap(
-            h.cancel_import(Peer::from_header(&header), id).await,
-            Into::into,
-        )
+        let reply = h.cancel_import(Peer::from_header(&header), id).await;
+        respond(h, "CancelImport", reply, JobWire::from, job_check)
     }
 
     async fn apply(
@@ -297,7 +359,8 @@ impl<H: Handler> Server<H> {
             h,
             Apply::from_wire(expected_revision, target, &wallpaper_id, patch)
         );
-        wrap(h.apply(Peer::from_header(&header), req).await, Into::into)
+        let reply = h.apply(Peer::from_header(&header), req).await;
+        respond(h, "Apply", reply, RevisionWire::from, no_check)
     }
 
     async fn set_playback(
@@ -314,10 +377,8 @@ impl<H: Handler> Server<H> {
             h,
             SetPlayback::from_wire(expected_revision, target, mode, speed_milli, fps)
         );
-        wrap(
-            h.set_playback(Peer::from_header(&header), req).await,
-            Into::into,
-        )
+        let reply = h.set_playback(Peer::from_header(&header), req).await;
+        respond(h, "SetPlayback", reply, RevisionWire::from, no_check)
     }
 
     async fn set_scaling(
@@ -332,10 +393,8 @@ impl<H: Handler> Server<H> {
             h,
             SetScaling::from_wire(expected_revision, target, &scaling)
         );
-        wrap(
-            h.set_scaling(Peer::from_header(&header), req).await,
-            Into::into,
-        )
+        let reply = h.set_scaling(Peer::from_header(&header), req).await;
+        respond(h, "SetScaling", reply, RevisionWire::from, no_check)
     }
 
     async fn clear_override(
@@ -350,10 +409,8 @@ impl<H: Handler> Server<H> {
             h,
             ClearOverride::from_wire(expected_revision, &display_id, &fields)
         );
-        wrap(
-            h.clear_override(Peer::from_header(&header), req).await,
-            Into::into,
-        )
+        let reply = h.clear_override(Peer::from_header(&header), req).await;
+        respond(h, "ClearOverride", reply, RevisionWire::from, no_check)
     }
 
     async fn restore_native(
@@ -364,10 +421,8 @@ impl<H: Handler> Server<H> {
     ) -> Result<Envelope<RevisionWire>, TransportError> {
         let h = &*self.handler;
         let req = validate!(h, RestoreNative::from_wire(expected_revision, target));
-        wrap(
-            h.restore_native(Peer::from_header(&header), req).await,
-            Into::into,
-        )
+        let reply = h.restore_native(Peer::from_header(&header), req).await;
+        respond(h, "RestoreNative", reply, RevisionWire::from, no_check)
     }
 
     async fn remove(
@@ -378,7 +433,8 @@ impl<H: Handler> Server<H> {
     ) -> Result<Envelope<RevisionWire>, TransportError> {
         let h = &*self.handler;
         let req = validate!(h, Remove::from_wire(expected_revision, &wallpaper_id));
-        wrap(h.remove(Peer::from_header(&header), req).await, Into::into)
+        let reply = h.remove(Peer::from_header(&header), req).await;
+        respond(h, "Remove", reply, RevisionWire::from, no_check)
     }
 
     async fn retry_target(
@@ -388,10 +444,8 @@ impl<H: Handler> Server<H> {
     ) -> Result<Envelope<Unit>, TransportError> {
         let h = &*self.handler;
         let target = validate!(h, requests::target_arg(target));
-        wrap(
-            h.retry_target(Peer::from_header(&header), target).await,
-            |()| true,
-        )
+        let reply = h.retry_target(Peer::from_header(&header), target).await;
+        respond(h, "RetryTarget", reply, |()| true, no_check)
     }
 
     /// StateChanged(revision): a meaningful snapshot change. A hint; not exactly-once.
@@ -581,13 +635,28 @@ fn error_from_wire(e: ErrorWire) -> CallError {
     }
 }
 
-const VERSION_UNKNOWN: u8 = 0;
-const VERSION_OK: u8 = 1;
+/// Who answered the last version check: the unique name owning the service name, no owner
+/// (the next call activates a new instance), or no bus (a peer-to-peer connection, whose peer
+/// cannot change).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Owner {
+    Unique(String),
+    Unowned,
+    NoBus,
+}
 
-/// Typed, validating client. Clone the inner proxy freely; the version check is per client.
+/// Typed, validating client.
+///
+/// The version gate: the client invokes no mutation until `GetStatus` has reported a
+/// compatible API major **from the current owner of the service name**. Before each mutation
+/// it asks the bus for the name owner; when the owner differs from the one that was checked
+/// (the service restarted or was replaced), it calls `GetStatus` again first. On a
+/// peer-to-peer connection there is no bus and the peer cannot change. A small window remains
+/// between the owner check and the mutation call; the interface suffix rule (a new major uses
+/// a new interface name) covers it. Call [`Client::reset`] after reconnecting.
 pub struct Client {
     proxy: Wallpapers1Proxy<'static>,
-    version: AtomicU8,
+    verified: Mutex<Option<Owner>>,
 }
 
 impl Client {
@@ -604,43 +673,85 @@ impl Client {
     pub fn from_proxy(proxy: Wallpapers1Proxy<'static>) -> Self {
         Self {
             proxy,
-            version: AtomicU8::new(VERSION_UNKNOWN),
+            verified: Mutex::new(None),
         }
     }
 
-    /// The underlying proxy, for signal streams.
+    /// The underlying proxy, for signal streams. Validate signal arguments with
+    /// [`state_changed_revision`] and [`import_job_changed_id`].
     #[must_use]
     pub fn proxy(&self) -> &Wallpapers1Proxy<'static> {
         &self.proxy
     }
 
-    /// Forgets the version check, for example after reconnecting.
+    /// Forgets the version check. Required after reconnecting to the bus.
     pub fn reset(&self) {
-        self.version.store(VERSION_UNKNOWN, Ordering::Release);
+        *self
+            .verified
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
-    /// GetStatus. Records the version check; a major mismatch returns
-    /// [`CallError::IncompatibleVersion`] and blocks later mutations.
+    fn set_verified(&self, owner: Option<Owner>) {
+        *self
+            .verified
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = owner;
+    }
+
+    fn verified(&self) -> Option<Owner> {
+        self.verified
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    async fn owner(&self) -> Owner {
+        let inner = self.proxy.inner();
+        let Ok(dbus) = zbus::fdo::DBusProxy::new(inner.connection()).await else {
+            return Owner::NoBus;
+        };
+        match dbus.get_name_owner(inner.destination().clone()).await {
+            Ok(name) => Owner::Unique(name.to_string()),
+            Err(zbus::fdo::Error::NameHasNoOwner(_)) => Owner::Unowned,
+            Err(_) => Owner::NoBus,
+        }
+    }
+
+    /// GetStatus. Records the version check for the current name owner; a major mismatch
+    /// returns [`CallError::IncompatibleVersion`] and blocks later mutations.
     ///
     /// # Errors
     /// See [`CallError`].
     pub async fn get_status(&self) -> Result<Status, CallError> {
+        let owner = self.owner().await;
         let status = decode(self.proxy.get_status().await?, Status::try_from)?;
         if !crate::is_compatible_major(status.api_major) {
-            self.version.store(VERSION_UNKNOWN, Ordering::Release);
+            self.set_verified(None);
             return Err(CallError::IncompatibleVersion {
                 service_major: status.api_major,
             });
         }
-        self.version.store(VERSION_OK, Ordering::Release);
+        self.set_verified(Some(owner));
         Ok(status)
     }
 
     async fn ensure_compatible(&self) -> Result<(), CallError> {
-        if self.version.load(Ordering::Acquire) == VERSION_OK {
+        let owner = self.owner().await;
+        if owner != Owner::Unowned && self.verified().as_ref() == Some(&owner) {
             return Ok(());
         }
         self.get_status().await.map(|_| ())
+    }
+
+    async fn mutation(
+        &self,
+        expected: &Revision,
+        env: Envelope<RevisionWire>,
+    ) -> Result<Revision, CallError> {
+        let revision = decode(env, Revision::try_from)?;
+        check_mutation_revision(expected, &revision).map_err(CallError::ContractViolation)?;
+        Ok(revision)
     }
 
     /// ListWallpapers. Checks page invariants against the request.
@@ -779,7 +890,7 @@ impl Client {
                 opt(patch.map(Into::into)),
             )
             .await?;
-        decode(env, Revision::try_from)
+        self.mutation(expected, env).await
     }
 
     /// SetPlayback. At least one field must be `Some`.
@@ -805,7 +916,7 @@ impl Client {
                 opt(fps.map(Fps::get)),
             )
             .await?;
-        decode(env, Revision::try_from)
+        self.mutation(expected, env).await
     }
 
     /// SetScaling.
@@ -823,7 +934,7 @@ impl Client {
             .proxy
             .set_scaling(expected.clone().into(), target.into(), scaling.as_str())
             .await?;
-        decode(env, Revision::try_from)
+        self.mutation(expected, env).await
     }
 
     /// ClearOverride.
@@ -842,7 +953,7 @@ impl Client {
             .proxy
             .clear_override(expected.clone().into(), display_id.as_str(), fields)
             .await?;
-        decode(env, Revision::try_from)
+        self.mutation(expected, env).await
     }
 
     /// RestoreNative.
@@ -859,7 +970,7 @@ impl Client {
             .proxy
             .restore_native(expected.clone().into(), target.into())
             .await?;
-        decode(env, Revision::try_from)
+        self.mutation(expected, env).await
     }
 
     /// Remove.
@@ -876,7 +987,7 @@ impl Client {
             .proxy
             .remove(expected.clone().into(), wallpaper_id.as_str())
             .await?;
-        decode(env, Revision::try_from)
+        self.mutation(expected, env).await
     }
 
     /// RetryTarget.
@@ -887,6 +998,36 @@ impl Client {
         self.ensure_compatible().await?;
         decode(self.proxy.retry_target(target.into()).await?, unit)
     }
+}
+
+/// A mutation result keeps the expected epoch and never goes backwards (a no-change Apply
+/// returns the expected revision itself).
+///
+/// # Errors
+/// [`ArgError`] at `revision`.
+pub fn check_mutation_revision(expected: &Revision, returned: &Revision) -> Result<(), ArgError> {
+    if returned.epoch != expected.epoch || returned.number < expected.number {
+        return Err(ArgError::at("revision"));
+    }
+    Ok(())
+}
+
+/// Validates a StateChanged signal.
+///
+/// # Errors
+/// [`ArgError`] when the signal body is malformed or the revision is invalid.
+pub fn state_changed_revision(signal: &StateChanged) -> Result<Revision, ArgError> {
+    let args = signal.args().map_err(|_| ArgError::at("revision"))?;
+    Revision::try_from(args.revision().clone()).map_err(|e| e.within("revision"))
+}
+
+/// Validates an ImportJobChanged signal.
+///
+/// # Errors
+/// [`ArgError`] when the signal body is malformed or the job ID is invalid.
+pub fn import_job_changed_id(signal: &ImportJobChanged) -> Result<JobId, ArgError> {
+    let args = signal.args().map_err(|_| ArgError::at("job_id"))?;
+    requests::job_id(args.job_id())
 }
 
 fn unit(value: Unit) -> Result<(), ArgError> {

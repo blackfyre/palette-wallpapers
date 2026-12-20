@@ -1,8 +1,10 @@
 //! Validated response types and response invariants (handover §4.4).
 //!
 //! Clients convert every wire response with `TryFrom`; a failure is a contract violation,
-//! not a service error. The service builds responses from these types, so it cannot emit a
-//! value that its own clients would reject.
+//! not a service error. The fields are public, so a value built by the service can break an
+//! invariant. [`crate::dbus::Server`] therefore normalises free text (see [`Output::normalise`]
+//! and [`Wallpaper::normalise`]) and checks every response with the same `TryFrom` rules before
+//! it sends it; a response that still fails is replaced by an `Unavailable` error.
 
 use std::collections::HashSet;
 
@@ -46,8 +48,8 @@ fn error_opt(value: Vec<ErrorWire>, field: &str) -> Result<Option<Error>, ArgErr
         .transpose()
 }
 
-/// One output (display).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One output (display). `Debug` redacts the serial (handover §4.4: not logged or exported).
+#[derive(Clone, PartialEq, Eq)]
 pub struct Output {
     /// Persistent output ID.
     pub id: OutputId,
@@ -69,6 +71,55 @@ pub struct Output {
     pub presentation_state: PresentationState,
     /// Last safe error for this output.
     pub error: Option<Error>,
+}
+
+impl std::fmt::Debug for Output {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Output")
+            .field("id", &self.id)
+            .field("connector", &self.connector)
+            .field("make", &self.make)
+            .field("model", &self.model)
+            .field(
+                "serial",
+                &self.serial.as_ref().map(|_| crate::wire::REDACTED),
+            )
+            .field("connected", &self.connected)
+            .field("overrides", &self.overrides)
+            .field("effective_profile", &self.effective_profile)
+            .field("presentation_state", &self.presentation_state)
+            .field("error", &self.error)
+            .finish()
+    }
+}
+
+/// Normalises free text for a response: control characters become spaces, surrounding
+/// whitespace is trimmed, and the result is cut to `max` code points. Empty becomes `None`.
+#[must_use]
+pub fn normalise_text(value: &str, max: usize) -> Option<String> {
+    let cleaned: String = value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed: String = cleaned.trim().chars().take(max).collect();
+    let trimmed = trimmed.trim_end().to_owned();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+impl Output {
+    /// Normalises the metadata strings, which come from hardware (EDID) and may carry
+    /// control characters or exceed 120 code points. An empty connector becomes `unknown`.
+    pub fn normalise(&mut self) {
+        let meta = |v: &Option<String>| {
+            v.as_deref()
+                .and_then(|s| normalise_text(s, MAX_OUTPUT_METADATA_CHARS))
+        };
+        self.connector = normalise_text(&self.connector, MAX_OUTPUT_METADATA_CHARS)
+            .unwrap_or_else(|| "unknown".to_owned());
+        self.make = meta(&self.make);
+        self.model = meta(&self.model);
+        self.serial = meta(&self.serial);
+    }
 }
 
 impl From<Output> for OutputWire {
@@ -220,6 +271,29 @@ pub struct Wallpaper {
     pub availability: Availability,
     /// Total encoded asset bytes.
     pub encoded_bytes: u64,
+}
+
+/// Title used when normalisation leaves a title empty (as in the standalone import, #8).
+pub const UNTITLED: &str = "Untitled wallpaper";
+
+impl Wallpaper {
+    /// Normalises title, author, licence and source to their bounds.
+    pub fn normalise(&mut self) {
+        self.title =
+            normalise_text(&self.title, MAX_TITLE_CHARS).unwrap_or_else(|| UNTITLED.to_owned());
+        self.author = self
+            .author
+            .as_deref()
+            .and_then(|s| normalise_text(s, MAX_AUTHOR_CHARS));
+        self.license = self
+            .license
+            .as_deref()
+            .and_then(|s| normalise_text(s, MAX_LICENSE_CHARS));
+        self.source = self
+            .source
+            .as_deref()
+            .and_then(|s| normalise_text(s, MAX_SOURCE_CHARS));
+    }
 }
 
 impl From<Wallpaper> for WallpaperWire {
@@ -639,6 +713,48 @@ mod tests {
             revision: rev.clone(),
         };
         assert!(page.check_against(0, 10, &rev).is_ok());
+    }
+
+    #[test]
+    fn output_debug_redacts_serial() {
+        let o = OutputWire {
+            id: A.into(),
+            connector: "DP-1".into(),
+            make: vec!["DEL".into()],
+            model: vec!["DELL U2720Q".into()],
+            serial: vec!["SECRET-SERIAL-123".into()],
+            connected: true,
+            overrides: crate::wire::OverridesWire::default(),
+            effective_profile: status(vec![]).default_profile,
+            presentation_state: "native".into(),
+            error: vec![],
+        };
+        assert!(!format!("{o:?}").contains("SECRET-SERIAL-123"));
+        let domain = Output::try_from(o.clone()).unwrap();
+        assert!(!format!("{domain:?}").contains("SECRET-SERIAL-123"));
+        let mut s = status(vec![]);
+        s.outputs.push(o);
+        assert!(!format!("{s:?}").contains("SECRET-SERIAL-123"));
+        let s = Status::try_from(s).unwrap();
+        assert!(!format!("{s:?}").contains("SECRET-SERIAL-123"));
+        assert!(format!("{s:?}").contains("DELL U2720Q"));
+    }
+
+    #[test]
+    fn normalise_cleans_edid_text() {
+        assert_eq!(
+            normalise_text("DELL U2720Q\n", 120).as_deref(),
+            Some("DELL U2720Q")
+        );
+        assert_eq!(normalise_text(" \n\t", 120), None);
+        assert_eq!(
+            normalise_text(&"x".repeat(200), 120)
+                .unwrap()
+                .chars()
+                .count(),
+            120
+        );
+        assert_eq!(normalise_text("a\u{7}b", 120).as_deref(), Some("a b"));
     }
 
     #[test]

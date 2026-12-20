@@ -89,8 +89,11 @@ pub struct ErrorWire {
     pub current_revision: Opt<RevisionWire>,
 }
 
-/// `Output`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// Placeholder printed instead of a hardware serial in `Debug` output.
+pub const REDACTED: &str = "<redacted>";
+
+/// `Output`. `Debug` redacts the serial (handover §4.4: not logged or exported).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct OutputWire {
     pub id: String,
     pub connector: String,
@@ -102,6 +105,26 @@ pub struct OutputWire {
     pub effective_profile: ProfileWire,
     pub presentation_state: String,
     pub error: Opt<ErrorWire>,
+}
+
+impl std::fmt::Debug for OutputWire {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OutputWire")
+            .field("id", &self.id)
+            .field("connector", &self.connector)
+            .field("make", &self.make)
+            .field("model", &self.model)
+            .field(
+                "serial",
+                &self.serial.iter().map(|_| REDACTED).collect::<Vec<_>>(),
+            )
+            .field("connected", &self.connected)
+            .field("overrides", &self.overrides)
+            .field("effective_profile", &self.effective_profile)
+            .field("presentation_state", &self.presentation_state)
+            .field("error", &self.error)
+            .finish()
+    }
 }
 
 /// `Status`.

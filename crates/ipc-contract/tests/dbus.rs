@@ -4,7 +4,8 @@
 
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use ipc_contract::dbus::{CallError, Client, Handler, Peer, Reply, Server, Wallpapers1Proxy};
 use ipc_contract::requests::{
@@ -36,18 +37,34 @@ fn revision(number: u64) -> Revision {
 struct Stub {
     api_major: AtomicU32,
     mutations: AtomicUsize,
+    /// Extra outputs in GetStatus.
+    outputs: Mutex<Vec<ipc_contract::Output>>,
+    /// Return a broken Job (succeeded without a wallpaper ID).
+    broken_job: AtomicBool,
+    /// Revision returned by mutations; default `revision(2)`.
+    mutation_result: Mutex<Option<Revision>>,
+    /// Responses replaced by the binding.
+    rejected: AtomicUsize,
 }
 
 impl Stub {
     fn mutated(&self) -> Reply<Revision> {
         self.mutations.fetch_add(1, Ordering::SeqCst);
-        Ok(Ok(revision(2)))
+        Ok(Ok(self
+            .mutation_result
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| revision(2))))
     }
 }
 
 impl Handler for Stub {
     fn new_reference(&self) -> ReferenceId {
         ReferenceId::parse(REF).unwrap()
+    }
+    fn response_rejected(&self, _: &'static str, _: &ipc_contract::ArgError, _: &ReferenceId) {
+        self.rejected.fetch_add(1, Ordering::SeqCst);
     }
     async fn get_status(&self, _: Peer) -> Reply<Status> {
         Ok(Ok(Status {
@@ -67,7 +84,7 @@ impl Handler for Stub {
                 },
                 scaling: Scaling::Fill,
             },
-            outputs: vec![],
+            outputs: self.outputs.lock().unwrap().clone(),
             recents: vec![WallpaperId::parse(W).unwrap()],
             reduced_motion_enabled: None,
             service_error: None,
@@ -108,6 +125,16 @@ impl Handler for Stub {
         Ok(Ok(JobId::parse(J).unwrap()))
     }
     async fn get_import_job(&self, _: Peer, id: JobId) -> Reply<Job> {
+        if self.broken_job.load(Ordering::SeqCst) {
+            return Ok(Ok(Job {
+                id,
+                state: JobState::Succeeded,
+                completed_bytes: 1,
+                total_bytes: None,
+                wallpaper_id: None,
+                error: None,
+            }));
+        }
         Ok(Ok(Job {
             id,
             state: JobState::Staging,
@@ -504,4 +531,253 @@ fn revision_round_trips_through_dbus_encoding() {
     let bytes = to_bytes(Context::new(LE, 0), &wire).unwrap();
     let (back, _): (ipc_contract::wire::ErrorWire, _) = bytes.deserialize().unwrap();
     assert_eq!(Error::try_from(back).unwrap(), conflict);
+}
+
+fn edid_output(model: &str) -> ipc_contract::Output {
+    let s = Stub::default();
+    let profile = futures_status_profile(&s);
+    ipc_contract::Output {
+        id: ipc_contract::OutputId::parse(P).unwrap(),
+        connector: "DP-1".into(),
+        make: Some("DEL".into()),
+        model: Some(model.into()),
+        serial: Some("SECRET-SERIAL-123\n".into()),
+        connected: true,
+        overrides: ipc_contract::Overrides::default(),
+        effective_profile: profile,
+        presentation_state: ipc_contract::PresentationState::Native,
+        error: None,
+    }
+}
+
+fn futures_status_profile(_: &Stub) -> Profile {
+    Profile {
+        source: Source::Native,
+        playback: Playback {
+            mode: PlaybackMode::Static,
+            speed_milli: SpeedMilli::NORMAL,
+            fps: Fps::new(30).unwrap(),
+        },
+        scaling: Scaling::Fill,
+    }
+}
+
+/// Review item 1: an EDID monitor name ends with a newline. The server normalises it, so the
+/// client accepts the status and mutations still work.
+#[tokio::test]
+async fn edid_text_is_normalised_by_the_server() {
+    let stub = stub(1);
+    stub.outputs
+        .lock()
+        .unwrap()
+        .push(edid_output("DELL U2720Q\n"));
+    let (_server, conn) = pair(stub.clone()).await;
+    let c = Client::from_proxy(proxy(&conn).await);
+    let status = c.get_status().await.unwrap();
+    assert_eq!(status.outputs[0].model.as_deref(), Some("DELL U2720Q"));
+    assert_eq!(
+        status.outputs[0].serial.as_deref(),
+        Some("SECRET-SERIAL-123")
+    );
+    c.set_scaling(&revision(1), Target::Default, Scaling::Fit)
+        .await
+        .unwrap();
+    assert_eq!(stub.rejected.load(Ordering::SeqCst), 0);
+}
+
+/// Review item 1: a response that breaks an invariant the server cannot normalise is replaced
+/// by `Unavailable`, never sent as a contract violation.
+#[tokio::test]
+async fn invalid_handler_response_becomes_unavailable() {
+    let stub = stub(1);
+    stub.broken_job.store(true, Ordering::SeqCst);
+    let (_server, conn) = pair(stub.clone()).await;
+    let c = Client::from_proxy(proxy(&conn).await);
+    match c.get_import_job(&JobId::parse(J).unwrap()).await {
+        Err(CallError::Service(e)) => assert_eq!(e.code, ErrorCode::Unavailable),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(stub.rejected.load(Ordering::SeqCst), 1);
+}
+
+/// Review item 2: the serial never appears in Debug output of a status.
+#[tokio::test]
+async fn status_debug_has_no_serial() {
+    let stub = stub(1);
+    stub.outputs.lock().unwrap().push(edid_output("M"));
+    let (_server, conn) = pair(stub).await;
+    let c = Client::from_proxy(proxy(&conn).await);
+    let status = c.get_status().await.unwrap();
+    assert!(!format!("{status:?}").contains("SECRET-SERIAL"));
+}
+
+/// Review nit 7: a mutation result with another epoch or a lower number is a violation.
+#[tokio::test]
+async fn mutation_result_must_keep_epoch_and_not_go_backwards() {
+    let stub = stub(1);
+    let (_server, conn) = pair(stub.clone()).await;
+    let c = Client::from_proxy(proxy(&conn).await);
+    let other_epoch = Revision {
+        epoch: EpochId::parse(REF).unwrap(),
+        number: 9,
+    };
+    *stub.mutation_result.lock().unwrap() = Some(other_epoch);
+    let err = c
+        .set_scaling(&revision(1), Target::Default, Scaling::Fit)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CallError::ContractViolation(_)), "{err:?}");
+    *stub.mutation_result.lock().unwrap() = Some(revision(0));
+    let err = c
+        .set_scaling(&revision(1), Target::Default, Scaling::Fit)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CallError::ContractViolation(_)), "{err:?}");
+    *stub.mutation_result.lock().unwrap() = Some(revision(1));
+    assert_eq!(
+        c.set_scaling(&revision(1), Target::Default, Scaling::Fit)
+            .await
+            .unwrap(),
+        revision(1)
+    );
+}
+
+/// Review nit 5: only Conflict may carry a revision.
+#[test]
+fn revision_only_on_conflict() {
+    let wire = ipc_contract::wire::ErrorWire {
+        code: "Busy".into(),
+        field: vec![],
+        reference: REF.into(),
+        retryable: true,
+        current_revision: vec![rev_w()],
+    };
+    assert_eq!(
+        Error::try_from(wire.clone()).unwrap_err().field().as_str(),
+        "current_revision"
+    );
+    let conflict = ipc_contract::wire::ErrorWire {
+        code: "Conflict".into(),
+        ..wire.clone()
+    };
+    assert!(Error::try_from(conflict).is_ok());
+    let import_conflict = ipc_contract::wire::ErrorWire {
+        code: "Conflict".into(),
+        current_revision: vec![],
+        ..wire
+    };
+    assert!(Error::try_from(import_conflict).is_ok());
+}
+
+/// Review nit 6: signal arguments are validated.
+#[test]
+fn signals_are_validated() {
+    use ipc_contract::dbus::{
+        ImportJobChanged, StateChanged, import_job_changed_id, state_changed_revision,
+    };
+    let msg = zbus::Message::signal(bus::OBJECT_PATH, bus::INTERFACE, "StateChanged")
+        .build(&(RevisionWire {
+            epoch: "not-a-uuid".into(),
+            number: 1,
+        },))
+        .unwrap();
+    let sig = StateChanged::from_message(msg).unwrap();
+    assert!(state_changed_revision(&sig).is_err());
+    let msg = zbus::Message::signal(bus::OBJECT_PATH, bus::INTERFACE, "StateChanged")
+        .build(&(rev_w(),))
+        .unwrap();
+    assert_eq!(
+        state_changed_revision(&StateChanged::from_message(msg).unwrap()).unwrap(),
+        revision(1)
+    );
+    let msg = zbus::Message::signal(bus::OBJECT_PATH, bus::INTERFACE, "ImportJobChanged")
+        .build(&("../../etc",))
+        .unwrap();
+    assert!(import_job_changed_id(&ImportJobChanged::from_message(msg).unwrap()).is_err());
+}
+
+/// A private session bus: `dbus-daemon` with a generated configuration.
+struct PrivateBus {
+    child: std::process::Child,
+    address: String,
+}
+
+impl PrivateBus {
+    fn start() -> Self {
+        use std::io::{BufRead, BufReader};
+        let mut child = std::process::Command::new("dbus-daemon")
+            .args(["--session", "--nofork", "--nopidfile", "--print-address=1"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("dbus-daemon is required for the owner-change test");
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        Self {
+            child,
+            address: line.trim().to_owned(),
+        }
+    }
+
+    async fn connect(&self) -> zbus::Connection {
+        zbus::connection::Builder::address(self.address.as_str())
+            .build()
+            .await
+            .unwrap()
+    }
+
+    async fn serve(&self, stub: Arc<Stub>) -> zbus::Connection {
+        zbus::connection::Builder::address(self.address.as_str())
+            .name(bus::BUS_NAME)
+            .serve_at(bus::OBJECT_PATH, Server::new(stub))
+            .build()
+            .await
+            .unwrap()
+    }
+}
+
+impl Drop for PrivateBus {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Review item 4: after the service is replaced by one with another major, the client checks
+/// the version again before its next mutation and the new service sees no mutation.
+#[tokio::test]
+async fn version_gate_follows_the_name_owner() {
+    let bus = PrivateBus::start();
+    let first = bus.serve(stub(1)).await;
+    let conn = bus.connect().await;
+    let c = Client::new(&conn).await.unwrap();
+    c.get_status().await.unwrap();
+    c.set_scaling(&revision(1), Target::Default, Scaling::Fit)
+        .await
+        .unwrap();
+    drop(first);
+    let second_stub = stub(2);
+    // Wait until the old owner has released the name.
+    let dbus = zbus::fdo::DBusProxy::new(&conn).await.unwrap();
+    for _ in 0..100 {
+        if dbus
+            .get_name_owner(bus::BUS_NAME.try_into().unwrap())
+            .await
+            .is_err()
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let _second = bus.serve(second_stub.clone()).await;
+    let err = c
+        .set_scaling(&revision(1), Target::Default, Scaling::Fit)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, CallError::IncompatibleVersion { service_major: 2 }),
+        "{err:?}"
+    );
+    assert_eq!(second_stub.mutations.load(Ordering::SeqCst), 0);
 }

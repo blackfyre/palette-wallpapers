@@ -170,7 +170,8 @@ pub struct Error {
     pub reference: ReferenceId,
     /// Whether retrying the same operation later may succeed.
     pub retryable: bool,
-    /// Current revision, present for `Conflict`.
+    /// Current revision. Only `Conflict` may carry it: present for a revision mismatch,
+    /// absent for an import `Conflict`.
     pub current_revision: Option<Revision>,
 }
 
@@ -196,7 +197,7 @@ impl Error {
         }
     }
 
-    /// `Conflict` carrying the current revision. Nothing was mutated.
+    /// `Conflict` for a revision mismatch, carrying the current revision. Nothing was mutated.
     #[must_use]
     pub fn conflict(reference: ReferenceId, current: Revision) -> Self {
         Self {
@@ -278,6 +279,11 @@ impl TryFrom<ErrorWire> for Error {
         let current_revision = crate::values::optional(w.current_revision, "current_revision")?
             .map(|r| Revision::try_from(r).map_err(|e| e.within("current_revision")))
             .transpose()?;
+        // Only Conflict carries a revision. A revision-mismatch Conflict always has one; an
+        // import Conflict (StartImport reused request ID, CancelImport too late) has none.
+        if current_revision.is_some() && code != ErrorCode::Conflict {
+            return Err(ArgError::at("current_revision"));
+        }
         Ok(Self {
             code,
             field,

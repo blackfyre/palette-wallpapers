@@ -16,5 +16,5 @@ serde = { version = "1.0.230", features = ["derive"] }
 zbus = { version = "6.5.0", default-features = false, features = ["tokio", "proxy", "service"] }
 
 [dev-dependencies]
-tokio = { version = "1.54.2", features = ["macros", "rt", "net"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "net", "time"] }
 zbus = { version = "6.5.0", default-features = false, features = ["tokio", "proxy", "service", "p2p"] }
