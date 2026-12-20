@@ -1,0 +1,6 @@
+# Session bus activation for the Palette Wallpapers background service. scripts/install.sh
+# fills in @SERVICE_BINARY@ and installs this file into ~/.local/share/dbus-1/services/.
+[D-BUS Service]
+Name=io.github.blackfyre.PaletteWallpapers1
+Exec=@SERVICE_BINARY@
+SystemdService=palette-wallpapers.service
