@@ -1,0 +1,22 @@
+# User unit for the Palette Wallpapers background service. scripts/install.sh fills in
+# @SERVICE_BINARY@ and installs this file into ~/.local/share/systemd/user/.
+# The service is started by D-Bus activation; it does not replace or restart cosmic-bg.
+[Unit]
+Description=Palette Wallpapers background service
+Documentation=https://github.com/blackfyre/palette-wallpapers
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=io.github.blackfyre.PaletteWallpapers1
+ExecStart=@SERVICE_BINARY@
+Restart=on-failure
+RestartSec=5
+# Local-only service: no network, no new privileges.
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+LockPersonality=yes
+# Two previews and one poster at the 256 MiB scene budget each, plus the poster cache.
+MemoryMax=2G
