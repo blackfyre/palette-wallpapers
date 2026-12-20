@@ -74,11 +74,17 @@ impl Default for Preview {
 /// A plain image is shown by its poster.
 #[must_use]
 pub fn animatable(entry: &Wallpaper) -> bool {
-    entry.availability == Availability::Available
-        && entry
-            .asset_types
-            .iter()
-            .any(|t| matches!(t, AssetType::Indexed | AssetType::Apng))
+    entry.availability == Availability::Available && has_animation(entry)
+}
+
+/// Whether an entry has animated content (indexed colour cycling or APNG). An entry without
+/// either is a still; this matches the service's rule for animated wallpapers.
+#[must_use]
+pub fn has_animation(entry: &Wallpaper) -> bool {
+    entry
+        .asset_types
+        .iter()
+        .any(|t| matches!(t, AssetType::Indexed | AssetType::Apng))
 }
 
 impl Preview {

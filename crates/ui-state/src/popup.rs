@@ -5,11 +5,12 @@
 //! content and the enabled state of each region, so the states are tested without a window.
 
 use ipc_contract::ids::WallpaperId;
-use ipc_contract::responses::Status;
+use ipc_contract::responses::{Status, Wallpaper};
 use ipc_contract::values::{PlaybackMode, Source, Target};
 
 use crate::errors;
 use crate::pending::Pending;
+use crate::preview;
 use crate::snapshot::{Connection, Snapshot};
 use crate::targets;
 
@@ -34,6 +35,8 @@ pub enum PlayState {
     Paused,
     /// Static mode: the poster at t=0.
     Static,
+    /// A still image: it has nothing to animate, so playback controls do not apply.
+    Still,
 }
 
 /// The play/pause icon button.
@@ -102,15 +105,16 @@ pub struct PopupView {
     pub reduced_motion_note: Option<&'static str>,
 }
 
-/// Builds the popup content for `target`. `title_of` returns a library entry's title when
-/// known.
+/// Builds the popup content for `target`. `entry_of` returns the library entry when it is
+/// listed; an unlisted current wallpaper is presented by its confirmed playback mode.
 #[must_use]
 pub fn build<'t>(
     snapshot: &Snapshot,
     target: &Target,
     pending: &Pending,
-    title_of: impl Fn(&WallpaperId) -> Option<&'t str>,
+    entry_of: impl Fn(&WallpaperId) -> Option<&'t Wallpaper>,
 ) -> PopupView {
+    let title_of = |id: &WallpaperId| entry_of(id).map(|w| w.title.as_str());
     let unavailable = match snapshot.connection() {
         Connection::Unavailable(reason) => Some(errors::unavailable(reason)),
         Connection::Connecting | Connection::Connected => None,
@@ -142,8 +146,13 @@ pub fn build<'t>(
             title_of(id).unwrap_or("Wallpaper").to_owned(),
         ),
     };
+    let still = match &profile.source {
+        Source::Managed(id) => entry_of(id).is_some_and(|w| !preview::has_animation(w)),
+        Source::Native => false,
+    };
     let state = match (&profile.source, profile.playback.mode) {
         (Source::Native, _) => PlayState::Native,
+        (Source::Managed(_), _) if still => PlayState::Still,
         (Source::Managed(_), PlaybackMode::Playing) => PlayState::Playing,
         (Source::Managed(_), PlaybackMode::Paused) => PlayState::Paused,
         (Source::Managed(_), PlaybackMode::Static) => PlayState::Static,
@@ -161,7 +170,7 @@ pub fn build<'t>(
             requests: PlaybackMode::Playing,
             enabled: live,
         }),
-        PlayState::Native | PlayState::Static => None,
+        PlayState::Native | PlayState::Static | PlayState::Still => None,
     };
     let recents = recents(status, &target_label, &title_of);
     PopupView {
@@ -174,7 +183,7 @@ pub fn build<'t>(
             state_label: match state {
                 PlayState::Static => Some("Static"),
                 PlayState::Paused => Some("Paused"),
-                PlayState::Native | PlayState::Playing => None,
+                PlayState::Native | PlayState::Playing | PlayState::Still => None,
             },
         }),
         play,
@@ -221,16 +230,20 @@ fn recents<'t>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::{DISPLAY_B, EPOCH_A, FOREST, HARBOUR, oid, status, wid};
+    use crate::fixtures::{DISPLAY_B, EPOCH_A, FOREST, HARBOUR, oid, status, wallpaper, wid};
     use crate::pending::Scope;
     use crate::snapshot::Unavailable;
+    use ipc_contract::values::AssetType;
 
-    fn titles(id: &WallpaperId) -> Option<&'static str> {
-        match id.as_str() {
-            HARBOUR => Some("Harbour at night"),
-            FOREST => Some("Forest"),
-            _ => None,
-        }
+    /// Harbour is animated (indexed), Forest is a still image.
+    static LIBRARY: std::sync::LazyLock<Vec<Wallpaper>> = std::sync::LazyLock::new(|| {
+        let mut forest = wallpaper(FOREST, "Forest");
+        forest.asset_types = vec![AssetType::Image];
+        vec![wallpaper(HARBOUR, "Harbour at night"), forest]
+    });
+
+    fn titles(id: &WallpaperId) -> Option<&'static Wallpaper> {
+        LIBRARY.iter().find(|w| &w.id == id)
     }
 
     fn connected() -> Snapshot {
@@ -282,6 +295,34 @@ mod tests {
         assert_eq!(play.label, "Resume animation on Default (all displays)");
         assert_eq!(play.requests, PlaybackMode::Playing);
         assert_eq!(v.current.unwrap().title, "Harbour at night");
+        assert!(v.animation_controls);
+    }
+
+    #[test]
+    fn still_image_has_no_playback_controls_whatever_its_mode() {
+        let mut st = status(EPOCH_A, 1);
+        st.default_profile.source = Source::Managed(wid(FOREST));
+        st.default_profile.playback.mode = PlaybackMode::Playing;
+        let mut s = Snapshot::default();
+        s.accept(st);
+        let v = build(&s, &Target::Default, &Pending::default(), titles);
+        let current = v.current.unwrap();
+        assert_eq!(current.state, PlayState::Still);
+        assert_eq!(current.state_label, None);
+        assert!(v.play.is_none());
+        assert!(!v.animation_controls);
+        assert!(v.can_assign);
+    }
+
+    #[test]
+    fn unlisted_current_wallpaper_keeps_its_confirmed_mode() {
+        let mut st = status(EPOCH_A, 1);
+        st.default_profile.source = Source::Managed(wid(crate::fixtures::SNOW));
+        st.default_profile.playback.mode = PlaybackMode::Playing;
+        let mut s = Snapshot::default();
+        s.accept(st);
+        let v = build(&s, &Target::Default, &Pending::default(), titles);
+        assert_eq!(v.current.unwrap().state, PlayState::Playing);
         assert!(v.animation_controls);
     }
 
