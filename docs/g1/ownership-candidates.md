@@ -91,7 +91,7 @@ Risks:
 
 What it touches on the system:
 
-- During the spike: a modified cosmic-bg build. To test it without replacing `/usr/bin/cosmic-bg`, the build goes into a separate test account's `~/.local/bin`, which precedes `/usr/bin` in that account's session `PATH`. This changes only that account's session and needs permission (test plan, permission requests P2 and P3).
+- During the spike: a modified cosmic-bg build. To test it without replacing `/usr/bin/cosmic-bg`, the build goes into the boss's `~/.local/bin`, which precedes `/usr/bin` in his session `PATH`. This changes his next session until the file is removed. The boss approved it on 2026-12-20, and only he installs it (test plan, permission requests P2 and P3).
 - In production: the distribution's cosmic-bg after an upstream merge, or a replaced cosmic-bg package (candidate 2).
 
 ## Candidate 2: distribution-packaged compatible replacement
@@ -137,7 +137,7 @@ No finding in the 1.12.0 source makes either candidate infeasible. These finding
 1. **No configuration hook.** cosmic-session hard-codes the component list (`src/main.rs:331-356`), and cosmic-bg's `Source` enum is closed with `deny_unknown_fields` (`config/src/lib.rs:199-249`). Candidate 1 is only "upstream-compatible" if upstream merges it. Otherwise, both candidates need a modified or replacement `cosmic-bg` executable, which is a packaging decision.
 2. **Wallpaper is visible on the lock screen.** cosmic-bg marks its layer surfaces show-on-lock (`src/main.rs:549-553`). This conflicts with the lock requirement unless managed surfaces call `unset_show_on_lock` or show a static image while locked. What cosmic-greeter draws over the wallpaper was not checked. The test plan observes it.
 3. **Clean exit means no restart.** launch-pad restarts only on a non-successful exit (`launch-pad/src/lib.rs:483`). A replacement that exits with code 0 on an unrecoverable error leaves the session without a background until the next login. On fatal errors, the renderer must fail to native static drawing in the same process, or exit with a non-zero code.
-4. **PATH lookup.** The PATH lookup (`launch-pad/src/lib.rs:196`) allows a per-user test deployment without replacing a distribution file. This is the least intrusive way to run G1 ownership tests, in a separate test account.
+4. **PATH lookup.** The PATH lookup (`launch-pad/src/lib.rs:196`) allows a per-user test deployment without replacing a distribution file. This is the least intrusive way to run G1 ownership tests. The boss runs them in his own account (no test account, 2026-12-20).
 
 ## Not determined
 

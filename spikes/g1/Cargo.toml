@@ -1,0 +1,23 @@
+# G1 feasibility spike (openspec/changes/prove-cosmic-platform-feasibility).
+# Non-shipping: this is a separate workspace, so its dependencies never enter the
+# product's Cargo.lock, CI licence checks or packages.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+publish = false
+version = "0.0.0"
+
+[workspace.dependencies]
+g1-evidence = { path = "crates/g1-evidence" }
+g1-gpu = { path = "crates/g1-gpu" }
+wgpu = { version = "31.0.1", default-features = false, features = ["vulkan", "wgsl", "std"] }
+raw-window-handle = "0.6.2"
+sctk = { package = "smithay-client-toolkit", version = "0.20.0" }
+wayland-backend = { version = "0.3.17", features = ["client_system"] }
+serde_json = "1"
+pollster = "0.4"
+signal-hook = "0.4"

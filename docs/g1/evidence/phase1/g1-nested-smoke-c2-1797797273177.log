@@ -1,0 +1,14 @@
+1797797244710 nested compositor wayland-2 pid 825776
+1797797244711 candidate started pid 825812
+1797797248713 managed all
+1797797253715 inject device-lost
+1797797262717 managed none (native)
+1797797265719 managed all
+1797797268721 inject exit0
+1797797268924 exit0: exit code 1
+1797797268926 candidate started pid 826484
+1797797272928 inject panic
+1797797273131 panic: exit code 101
+1797797273132 done
+1797797273174 evidence: ~/.local/state/palette-wallpapers-g1/cosmic-bg-candidate2-1797797244712-825812.jsonl
+1797797273176 evidence: ~/.local/state/palette-wallpapers-g1/cosmic-bg-candidate2-1797797268926-826484.jsonl

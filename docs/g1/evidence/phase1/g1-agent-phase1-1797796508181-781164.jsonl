@@ -1,0 +1,29 @@
+{"ts_ms":1797796508183,"component":"g1-agent-phase1","event":"step","data":{"step":"start","detail":{"kernel":"7.3.8-200.fc44.x86_64"}}}
+{"ts_ms":1797796508410,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.1","detail":"auto adapter, timer pace, 60 s"}}
+{"ts_ms":1797796568430,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.1-exit","detail":{"code":0}}}
+{"ts_ms":1797796568431,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.1-callback","detail":"auto adapter, frame-callback pace, 10 s"}}
+{"ts_ms":1797796578439,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.1-callback-exit","detail":{"code":0}}}
+{"ts_ms":1797796578440,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.2","detail":"llvmpipe adapter, timer pace, 10 s"}}
+{"ts_ms":1797796588467,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.2-exit","detail":{"code":0}}}
+{"ts_ms":1797796588468,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.4-INT","detail":null}}
+{"ts_ms":1797796592475,"component":"g1-agent-phase1","event":"step","data":{"step":"probe-exit","detail":{"signal":"INT","code":0}}}
+{"ts_ms":1797796592476,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.4-TERM","detail":null}}
+{"ts_ms":1797796596483,"component":"g1-agent-phase1","event":"step","data":{"step":"probe-exit","detail":{"signal":"TERM","code":0}}}
+{"ts_ms":1797796596484,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.5-R6.7","detail":"probe running during DP-1 changes"}}
+{"ts_ms":1797796599539,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.5-scale-1.25-test","detail":"pass"}}
+{"ts_ms":1797796599555,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.5-scale-1.25-apply","detail":"--refresh 59.973 --scale 1.25"}}
+{"ts_ms":1797796604577,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.5-scale-1.5-test","detail":"pass"}}
+{"ts_ms":1797796604587,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.5-scale-1.5-apply","detail":"--refresh 59.973 --scale 1.5"}}
+{"ts_ms":1797796609610,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.5-scale-1-test","detail":"pass"}}
+{"ts_ms":1797796609622,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.5-scale-1-apply","detail":"--refresh 59.973 --scale 1"}}
+{"ts_ms":1797796614633,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.6-refresh-143.975-test","detail":"pass"}}
+{"ts_ms":1797796614640,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.6-refresh-143.975-apply","detail":"--refresh 143.975 --scale 1"}}
+{"ts_ms":1797796619651,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.6-refresh-59.973-test","detail":"pass"}}
+{"ts_ms":1797796619659,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.6-refresh-59.973-apply","detail":"--refresh 59.973 --scale 1"}}
+{"ts_ms":1797796624703,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.7-rotate90-test","detail":"pass"}}
+{"ts_ms":1797796624728,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.7-rotate90-apply","detail":"--refresh 59.973 --scale 1 --transform rotate90"}}
+{"ts_ms":1797796629747,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.7-normal-test","detail":"pass"}}
+{"ts_ms":1797796629757,"component":"g1-agent-phase1","event":"step","data":{"step":"R6.7-normal-apply","detail":"--refresh 59.973 --scale 1 --transform normal"}}
+{"ts_ms":1797796634815,"component":"g1-agent-phase1","event":"step","data":{"step":"probe-exit","detail":{"signal":"INT","code":0}}}
+{"ts_ms":1797796634825,"component":"g1-agent-phase1","event":"step","data":{"step":"restored","detail":"1"}}
+{"ts_ms":1797796635055,"component":"g1-agent-phase1","event":"step","data":{"step":"end","detail":null}}
