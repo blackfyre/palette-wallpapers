@@ -1,0 +1,15 @@
+[package]
+name = "g1-layer-probe"
+description = "Non-shipping wgpu layer-surface probe for G1 (OpenSpec task 2.1)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+g1-evidence.workspace = true
+g1-gpu.workspace = true
+sctk.workspace = true
+wayland-backend.workspace = true
+serde_json.workspace = true
+signal-hook.workspace = true

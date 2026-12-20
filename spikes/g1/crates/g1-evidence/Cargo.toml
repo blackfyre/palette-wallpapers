@@ -1,0 +1,10 @@
+[package]
+name = "g1-evidence"
+description = "Structured G1 evidence log (JSON lines under ~/.local/state/palette-wallpapers-g1/)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
