@@ -934,21 +934,6 @@ dependencies = [
 [[package]]
 name = "cosmic-config"
 version = "1.0.0"
-source = "git+https://github.com/pop-os/libcosmic?rev=be7937d5c2495d002311709d0e68c3f8f845265a#be7937d5c2495d002311709d0e68c3f8f845265a"
-dependencies = [
- "atomicwrites",
- "dirs",
- "known-folders",
- "notify",
- "ron",
- "serde",
- "tracing",
- "xdg",
-]
-
-[[package]]
-name = "cosmic-config"
-version = "1.0.0"
 source = "git+https://github.com/pop-os/libcosmic#be7937d5c2495d002311709d0e68c3f8f845265a"
 dependencies = [
  "atomicwrites",
@@ -1016,7 +1001,7 @@ version = "1.11.0"
 source = "git+https://github.com/pop-os/cosmic-panel#45340f50c8d59135646340f77566390832e8197e"
 dependencies = [
  "anyhow",
- "cosmic-config 1.0.0 (git+https://github.com/pop-os/libcosmic)",
+ "cosmic-config",
  "serde",
  "smithay-client-toolkit",
  "tracing",
@@ -1043,7 +1028,7 @@ name = "cosmic-settings-config"
 version = "1.11.0"
 source = "git+https://github.com/pop-os/cosmic-settings-daemon#212f39a25fde26b53edde98446ec8de5e52c8e31"
 dependencies = [
- "cosmic-config 1.0.0 (git+https://github.com/pop-os/libcosmic)",
+ "cosmic-config",
  "ron",
  "serde",
  "serde_with",
@@ -1090,7 +1075,7 @@ source = "git+https://github.com/pop-os/libcosmic#be7937d5c2495d002311709d0e68c3
 dependencies = [
  "almost",
  "configparser",
- "cosmic-config 1.0.0 (git+https://github.com/pop-os/libcosmic)",
+ "cosmic-config",
  "dirs",
  "hex_color",
  "iced_core",
@@ -3062,7 +3047,7 @@ dependencies = [
  "auto_enums",
  "build_helpers",
  "cosmic-client-toolkit",
- "cosmic-config 1.0.0 (git+https://github.com/pop-os/libcosmic)",
+ "cosmic-config",
  "cosmic-freedesktop-icons",
  "cosmic-launch",
  "cosmic-panel-config",
@@ -5611,7 +5596,7 @@ dependencies = [
 name = "wallpaper-service"
 version = "0.0.0"
 dependencies = [
- "cosmic-config 1.0.0 (git+https://github.com/pop-os/libcosmic?rev=be7937d5c2495d002311709d0e68c3f8f845265a)",
+ "cosmic-config",
  "futures-util",
  "ipc-contract",
  "png 0.18.1",

@@ -22,9 +22,9 @@
 
 ## Install and remove
 
-`scripts/install.sh` builds the service and installs it under `~/.local` only: the binary in `~/.local/libexec/palette-wallpapers/`, the systemd user unit in `~/.local/share/systemd/user/` and the D-Bus activation file in `~/.local/share/dbus-1/services/`. The service then starts on the first D-Bus call. Neither script touches cosmic-bg, cosmic-session or any session process.
+`scripts/install.sh` builds the service, the panel applet and the library window, and installs them under `~/.local` only. The service binary goes in `~/.local/libexec/palette-wallpapers/`, the systemd user unit in `~/.local/share/systemd/user/` and the D-Bus activation file in `~/.local/share/dbus-1/services/`. The applet and the library window go in `~/.local/bin/`, with their desktop entries in `~/.local/share/applications/`. `--no-build` installs the existing release build. The service then starts on the first D-Bus call. The script edits no panel setting: add the applet in COSMIC Settings. Neither script touches cosmic-bg, cosmic-session or any session process.
 
-`scripts/uninstall.sh` stops the service, restores the native background configuration with `palette-wallpapers-service --restore-native`, and removes the installed files. It first removes the unit and the activation file and reloads systemd, so no D-Bus call can start the service during removal. If the restore fails, it keeps the binary and exits with an error. It keeps the library and the state. The restore needs `XDG_RUNTIME_DIR` (for the lock), so run it from the graphical session.
+`scripts/uninstall.sh` removes the applet, the library window and their desktop entries, stops the service, restores the native background configuration with `palette-wallpapers-service --restore-native`, and removes the installed files. It first removes the unit and the activation file and reloads systemd, so no D-Bus call can start the service during removal. If the restore fails, it keeps the binary and exits with an error. It keeps the library and the state. The restore needs `XDG_RUNTIME_DIR` (for the lock), so run it from the graphical session.
 
 ## Logs
 
