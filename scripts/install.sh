@@ -20,6 +20,13 @@ case "$data_home" in
 esac
 libexec="$HOME/.local/libexec/palette-wallpapers"
 binary="$libexec/palette-wallpapers-service"
+# The path goes unquoted into ExecStart= and Exec= and into a sed replacement: allow only
+# characters that need no quoting there.
+case "$binary" in
+    *[!A-Za-z0-9/._-]*)
+        echo "install.sh: the home directory path must contain only letters, digits and / . _ -" >&2
+        exit 1 ;;
+esac
 unit_dir="$data_home/systemd/user"
 dbus_dir="$data_home/dbus-1/services"
 

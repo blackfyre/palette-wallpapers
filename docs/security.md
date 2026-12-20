@@ -14,7 +14,7 @@ The service runs as the logged-in user, on that user's session bus. **Any proces
 
 ## The writer lock is cooperative
 
-Two logins of the same user share one library. The first service instance to start takes an exclusive `flock` on `writer.lock` in the data directory; any other instance runs read-only and answers mutations and imports with `Busy`. **The lock is cooperative**: it coordinates well-behaved instances of this service and protects against accidental concurrent writes. It is not a security boundary, because any same-user process can ignore it or remove the file.
+Two logins of the same user share one library. The first service instance to start takes an exclusive `flock` on `writer.lock` in the runtime directory (`$XDG_RUNTIME_DIR/palette-wallpapers/`); any other instance runs read-only and answers mutations and imports with `Busy`. **The lock is cooperative**: it coordinates well-behaved instances of this service and protects against accidental concurrent writes. It is not a security boundary, because any same-user process can ignore it or remove the file.
 
 ## Privileges
 
@@ -24,4 +24,4 @@ Two logins of the same user share one library. The first service instance to sta
 
 ## Native background configuration
 
-Until G1 passes, still wallpapers are shown by writing the stock cosmic-bg configuration through cosmic-config (issue #34). The service never starts, stops, replaces or signals cosmic-bg or any session process. Before its first write to a configuration key it records the previous content durably, and "restore native" or `scripts/uninstall.sh` puts that content back. A key that native settings changed after the service's last write is left as the user set it.
+Until G1 passes, still wallpapers are shown by writing the stock cosmic-bg configuration through cosmic-config (issue #34). The service never starts, stops, replaces or signals cosmic-bg or any session process. It writes the configurations of both theme modes. Before its first write to a configuration key it records the previous content and file mode durably in `native-snapshot.json`, apart from the state, and "restore native" or `scripts/uninstall.sh` puts them back. It refuses to write a key that is a symbolic link. A key that native settings changed after the service's last write is left as the user set it.

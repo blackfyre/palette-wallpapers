@@ -1,9 +1,12 @@
 //! Interim native still adapter (issue #34, decision by the overseer pending G1).
 //!
 //! A still wallpaper is shown by writing the stock cosmic-bg configuration through
-//! cosmic-config, the same keys and format COSMIC Settings writes, in the configuration of the
-//! theme mode on screen. The service never starts, stops or replaces cosmic-bg. Before the first
-//! write to a key the prior file content is recorded durably, and "restore native" puts it back.
+//! cosmic-config, the same keys and format COSMIC Settings writes, in the configuration of both
+//! theme modes (dark and light), so that a mode switch neither shows a stale picture nor escapes
+//! a restore. The service never starts, stops or replaces cosmic-bg. Before the first write to a
+//! key the prior file content and mode are recorded durably in their own snapshot file, and
+//! "restore native" puts them back. A key that is a symbolic link (a dotfile manager's) is never
+//! written; the adapter refuses and the output reports degraded.
 //! A key whose content changed since our last write was edited by native settings; the edit wins
 //! (spec `wallpaper-profiles`, "Native settings stay authoritative"). Theme bundles are not
 //! synchronised (limitation recorded in issue #34).
@@ -16,11 +19,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::NativeKey;
 
-/// cosmic-bg configuration name prefix and version (cosmic-bg-config 1.12.0).
-pub const BG_NAME: &str = "com.system76.CosmicBackground";
+/// cosmic-bg configuration version (cosmic-bg-config 1.12.0).
 const BG_VERSION: u64 = 1;
-const MODE_NAME: &str = "com.system76.CosmicTheme.Mode";
-const MODE_KEY: &str = "is_dark";
+/// Every mode configuration cosmic-bg 1.12.0 reads.
+pub const CONFIGS: [&str; 2] = [
+    "com.system76.CosmicBackground.Dark",
+    "com.system76.CosmicBackground.Light",
+];
 const SAME_ON_ALL: &str = "same-on-all";
 const BACKGROUNDS: &str = "backgrounds";
 const ALL: &str = "all";
@@ -170,17 +175,6 @@ impl CosmicBg {
         })
     }
 
-    /// Configuration name of the theme mode on screen (default dark, as COSMIC's default).
-    #[must_use]
-    pub fn current_config(&self) -> String {
-        let dark = self
-            .open(MODE_NAME, 1)
-            .ok()
-            .and_then(|c| c.get::<bool>(MODE_KEY).ok())
-            .unwrap_or(true);
-        format!("{BG_NAME}.{}", if dark { "Dark" } else { "Light" })
-    }
-
     fn key_path(&self, config: &str, key: &str) -> Result<PathBuf, NativeError> {
         let c = self.open(config, BG_VERSION)?;
         let dir = c
@@ -199,7 +193,11 @@ impl CosmicBg {
         match std::fs::File::open(&path) {
             Ok(f) => {
                 let mut text = String::new();
-                f.take(MAX_KEY_BYTES).read_to_string(&mut text)?;
+                f.take(MAX_KEY_BYTES + 1).read_to_string(&mut text)?;
+                if text.len() as u64 > MAX_KEY_BYTES {
+                    // Never snapshot or restore a truncated key.
+                    return Err(NativeError(std::io::ErrorKind::FileTooLarge));
+                }
                 Ok(Some(text))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -207,8 +205,28 @@ impl CosmicBg {
         }
     }
 
-    /// Writes raw content back, or removes the key for `None`. Atomic replace.
-    fn write_raw(&self, config: &str, key: &str, value: Option<&str>) -> Result<(), NativeError> {
+    /// The key file's permission bits, `None` when absent.
+    /// `Err(Unsupported)` when the key is a symbolic link.
+    fn key_mode(&self, config: &str, key: &str) -> Result<Option<u32>, NativeError> {
+        use std::os::unix::fs::PermissionsExt;
+        match std::fs::symlink_metadata(self.key_path(config, key)?) {
+            Ok(m) if m.file_type().is_symlink() => {
+                Err(NativeError(std::io::ErrorKind::Unsupported))
+            }
+            Ok(m) => Ok(Some(m.permissions().mode() & 0o7777)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Writes raw content back with `mode`, or removes the key for `None`. Atomic replace.
+    fn write_raw(
+        &self,
+        config: &str,
+        key: &str,
+        value: Option<&str>,
+        mode: Option<u32>,
+    ) -> Result<(), NativeError> {
         let path = self.key_path(config, key)?;
         match value {
             None => match std::fs::remove_file(&path) {
@@ -218,11 +236,18 @@ impl CosmicBg {
             Some(text) => {
                 let tmp = path.with_file_name(format!(".{key}.palette-wallpapers.tmp"));
                 let _ = std::fs::remove_file(&tmp);
-                let mut f = crate::util::create_exclusive(&tmp)?;
-                std::io::Write::write_all(&mut f, text.as_bytes())?;
-                f.sync_all()?;
-                std::fs::rename(&tmp, &path)?;
-                Ok(())
+                let result = (|| {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mut f = crate::util::create_exclusive(&tmp)?;
+                    f.set_permissions(std::fs::Permissions::from_mode(mode.unwrap_or(0o644)))?;
+                    std::io::Write::write_all(&mut f, text.as_bytes())?;
+                    f.sync_all()?;
+                    std::fs::rename(&tmp, &path)
+                })();
+                if result.is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+                Ok(result?)
             }
         }
     }
@@ -356,14 +381,21 @@ fn native_get<T: serde::de::DeserializeOwned>(
         None => bg.get(config, key),
         Some(k) => {
             let text = k.previous.as_ref()?;
-            let dir = scratch_dir().ok()?;
-            let scratch = Config::with_custom_path("scratch", 1, dir.clone()).ok()?;
+            let dir = Scratch(scratch_dir().ok()?);
+            let scratch = Config::with_custom_path("scratch", 1, dir.0.clone()).ok()?;
             let path = scratch.user_path()?.join("value");
             std::fs::write(&path, text).ok()?;
-            let value = scratch.get_local::<T>("value").ok();
-            let _ = std::fs::remove_dir_all(&dir);
-            value
+            scratch.get_local::<T>("value").ok()
         }
+    }
+}
+
+/// Removes the scratch directory on every return path.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -377,44 +409,61 @@ fn scratch_dir() -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// Applies `desired` to the on-screen mode's configuration. `snapshot` is the durable record;
-/// `persist` is called with the updated record before any configuration write so a crash
-/// cannot lose the prior values. Returns the final record.
+/// Applies `desired` to every mode configuration (dark and light). `snapshot` is the durable
+/// record; `persist` is called with the updated record before any configuration write so a crash
+/// cannot lose the prior values.
 ///
 /// # Errors
-/// The first failing write; keys written before it stay recorded.
+/// The first failing write; keys written before it stay recorded. `Unsupported` when a key to
+/// write is a symbolic link; nothing is written then.
 pub fn apply(
     bg: &CosmicBg,
     snapshot: &mut Vec<NativeKey>,
     desired: &Desired,
     mut persist: impl FnMut(&[NativeKey]) -> Result<(), NativeError>,
 ) -> Result<(), NativeError> {
-    let config = bg.current_config();
-    let ops = plan(bg, snapshot, &config, desired);
+    let mut ops: Vec<(String, String, Op)> = Vec::new();
+    for config in CONFIGS {
+        for (key, op) in plan(bg, snapshot, config, desired) {
+            ops.push((config.to_owned(), key, op));
+        }
+    }
+    // Keys recorded for a configuration this version no longer manages go back too.
+    for k in snapshot.iter() {
+        if !ops
+            .iter()
+            .any(|(c, key, _)| *c == k.config && *key == k.key)
+        {
+            ops.push((k.config.clone(), k.key.clone(), Op::Restore));
+        }
+    }
 
-    // 1. Record prior values durably for every key about to be written for the first time, and
-    //    adopt native edits made since our last write.
+    // 1. Refuse symbolic links, record prior values and modes durably for every key about to
+    //    be written for the first time, and adopt native edits made since our last write.
     let mut dirty = false;
-    for (key, op) in &ops {
+    for (config, key, op) in &ops {
         if *op == Op::Restore {
             continue;
         }
-        let current = bg.read_raw(&config, key)?;
+        let mode = bg.key_mode(config, key)?;
+        let current = bg.read_raw(config, key)?;
         match snapshot
             .iter_mut()
-            .find(|k| k.config == config && k.key == *key)
+            .find(|k| k.config == *config && k.key == *key)
         {
             None => {
                 snapshot.push(NativeKey {
                     config: config.clone(),
                     key: key.clone(),
                     previous: current,
+                    mode,
                     written: None,
                 });
                 dirty = true;
             }
             Some(k) if k.written.is_some() && k.written != current => {
                 k.previous = current;
+                k.mode = mode;
                 k.written = None;
                 dirty = true;
             }
@@ -427,12 +476,12 @@ pub fn apply(
 
     // 2. Write and restore.
     let mut result = Ok(());
-    for (key, op) in &ops {
+    for (config, key, op) in &ops {
         let step = match op {
-            Op::SameOnAll(v) => bg.set(&config, key, v),
-            Op::Backgrounds(list) => bg.set(&config, key, list),
-            Op::Entry(e) => bg.set(&config, key, e),
-            Op::Restore => restore_key(bg, snapshot, &config, key),
+            Op::SameOnAll(v) => bg.set(config, key, v),
+            Op::Backgrounds(list) => bg.set(config, key, list),
+            Op::Entry(e) => bg.set(config, key, e),
+            Op::Restore => restore_key(bg, snapshot, config, key),
         };
         if let Err(e) = step {
             result = Err(e);
@@ -441,9 +490,9 @@ pub fn apply(
         if *op != Op::Restore
             && let Some(k) = snapshot
                 .iter_mut()
-                .find(|k| k.config == config && k.key == *key)
+                .find(|k| k.config == *config && k.key == *key)
         {
-            k.written = bg.read_raw(&config, key)?;
+            k.written = bg.read_raw(config, key)?;
         }
     }
     persist(snapshot)?;
@@ -463,9 +512,16 @@ fn restore_key(
         return Ok(());
     };
     let k = &snapshot[pos];
-    let current = bg.read_raw(config, key)?;
-    if k.written.is_none() || k.written == current {
-        bg.write_raw(config, key, k.previous.as_deref())?;
+    // A key that became a symbolic link since belongs to the user again: leave it.
+    let linked = matches!(
+        bg.key_mode(config, key),
+        Err(NativeError(std::io::ErrorKind::Unsupported))
+    );
+    if !linked {
+        let current = bg.read_raw(config, key)?;
+        if k.written.is_none() || k.written == current {
+            bg.write_raw(config, key, k.previous.as_deref(), k.mode)?;
+        }
     }
     snapshot.remove(pos);
     Ok(())
@@ -480,6 +536,79 @@ pub fn restore_all(bg: &CosmicBg, snapshot: &mut Vec<NativeKey>) -> Result<(), N
         restore_key(bg, snapshot, &k.config, &k.key)?;
     }
     Ok(())
+}
+
+/// Version of the snapshot file format.
+const SNAPSHOT_VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SnapshotDoc {
+    schema_version: u32,
+    keys: Vec<NativeKey>,
+}
+
+/// The native snapshot's own durable file. It is separate from the state file, so a corrupt or
+/// newer state never makes the prior cosmic-bg content unreachable (review of PR 40, S2).
+pub struct SnapshotFile {
+    path: PathBuf,
+}
+
+impl SnapshotFile {
+    /// The snapshot at `path`.
+    #[must_use]
+    pub fn new(path: &std::path::Path) -> Self {
+        Self {
+            path: path.to_owned(),
+        }
+    }
+
+    /// Loads the record; a missing file is an empty record.
+    ///
+    /// # Errors
+    /// `InvalidData` for an unreadable, newer or malformed file.
+    pub fn load(&self) -> Result<Vec<NativeKey>, NativeError> {
+        let bytes = match std::fs::read(&self.path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        let doc: SnapshotDoc = serde_json::from_slice(&bytes)
+            .map_err(|_| NativeError(std::io::ErrorKind::InvalidData))?;
+        if doc.schema_version != SNAPSHOT_VERSION {
+            return Err(NativeError(std::io::ErrorKind::InvalidData));
+        }
+        Ok(doc.keys)
+    }
+
+    /// Writes the record atomically and durably (temporary file, fsync, rename, directory sync).
+    ///
+    /// # Errors
+    /// Any I/O error; the previous file stays intact.
+    pub fn save(&self, keys: &[NativeKey]) -> Result<(), NativeError> {
+        let doc = SnapshotDoc {
+            schema_version: SNAPSHOT_VERSION,
+            keys: keys.to_vec(),
+        };
+        let bytes = serde_json::to_vec_pretty(&doc)
+            .map_err(|_| NativeError(std::io::ErrorKind::InvalidData))?;
+        let dir = self
+            .path
+            .parent()
+            .map_or_else(|| PathBuf::from("."), std::path::Path::to_path_buf);
+        let tmp = dir.join(format!(
+            ".native-snapshot.{}.tmp",
+            crate::util::hex(&crate::util::random_bytes())
+        ));
+        let result = crate::util::write_new_synced(&tmp, &bytes)
+            .and_then(|()| std::fs::rename(&tmp, &self.path));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result?;
+        crate::util::sync_dir(&dir)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -644,11 +773,127 @@ mod tests {
         );
     }
 
+    const LIGHT: &str = "com.system76.CosmicBackground.Light";
+
+    fn native_both(bg: &CosmicBg) {
+        native_all(bg);
+        let mut light: Entry = bg.get(DARK, ALL).unwrap();
+        light.source = Source::Color(Color::Single([0.9, 0.9, 0.8]));
+        bg.set(LIGHT, ALL, &light).unwrap();
+    }
+
     #[test]
-    fn light_mode_is_followed() {
-        let t = tmp("light");
+    fn both_modes_are_written_and_restored() {
+        // Review of PR 40, B1: a mode switch must neither show a stale picture nor escape a
+        // restore.
+        let t = tmp("modes");
         let bg = CosmicBg::at(&t.0);
-        bg.open(MODE_NAME, 1).unwrap().set(MODE_KEY, false).unwrap();
-        assert_eq!(bg.current_config(), "com.system76.CosmicBackground.Light");
+        native_both(&bg);
+        let (dark, light) = (
+            bg.read_raw(DARK, ALL).unwrap(),
+            bg.read_raw(LIGHT, ALL).unwrap(),
+        );
+        let mut snap = Vec::new();
+        let desired = Desired {
+            default: Some(still("/lib/a.png", Scaling::Fill)),
+            outputs: vec![],
+        };
+        apply(&bg, &mut snap, &desired, ok).unwrap();
+        for config in CONFIGS {
+            let e: Entry = bg.get(config, ALL).unwrap();
+            assert_eq!(e.source, Source::Path("/lib/a.png".into()), "{config}");
+        }
+        let native = Desired {
+            default: None,
+            outputs: vec![],
+        };
+        apply(&bg, &mut snap, &native, ok).unwrap();
+        assert_eq!(bg.read_raw(DARK, ALL).unwrap(), dark);
+        assert_eq!(bg.read_raw(LIGHT, ALL).unwrap(), light);
+        assert!(snap.is_empty());
+    }
+
+    #[test]
+    fn symlinked_key_is_refused_and_left_intact() {
+        // Review of PR 40, S4.
+        let t = tmp("link");
+        let bg = CosmicBg::at(&t.0);
+        native_both(&bg);
+        let key = bg.key_path(DARK, ALL).unwrap();
+        let target = t.0.join("dotfiles-all");
+        std::fs::rename(&key, &target).unwrap();
+        std::os::unix::fs::symlink(&target, &key).unwrap();
+        let light_before = bg.read_raw(LIGHT, ALL).unwrap();
+        let mut snap = Vec::new();
+        let desired = Desired {
+            default: Some(still("/lib/a.png", Scaling::Fill)),
+            outputs: vec![],
+        };
+        let e = apply(&bg, &mut snap, &desired, ok).unwrap_err();
+        assert_eq!(e.0, std::io::ErrorKind::Unsupported);
+        assert!(
+            std::fs::symlink_metadata(&key)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            bg.read_raw(LIGHT, ALL).unwrap(),
+            light_before,
+            "nothing written"
+        );
+    }
+
+    #[test]
+    fn restore_keeps_the_original_file_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tmp("mode");
+        let bg = CosmicBg::at(&t.0);
+        native_both(&bg);
+        let key = bg.key_path(DARK, ALL).unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let mut snap = Vec::new();
+        let desired = Desired {
+            default: Some(still("/lib/a.png", Scaling::Fill)),
+            outputs: vec![],
+        };
+        apply(&bg, &mut snap, &desired, ok).unwrap();
+        restore_all(&bg, &mut snap).unwrap();
+        let mode = std::fs::metadata(&key).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o640);
+    }
+
+    #[test]
+    fn oversized_key_is_an_error_not_truncated() {
+        let t = tmp("big");
+        let bg = CosmicBg::at(&t.0);
+        native_both(&bg);
+        std::fs::write(
+            bg.key_path(DARK, ALL).unwrap(),
+            vec![b' '; MAX_KEY_BYTES as usize + 1],
+        )
+        .unwrap();
+        assert_eq!(
+            bg.read_raw(DARK, ALL).unwrap_err().0,
+            std::io::ErrorKind::FileTooLarge
+        );
+    }
+
+    #[test]
+    fn snapshot_file_round_trip_and_invalid() {
+        let t = tmp("snapfile");
+        let file = SnapshotFile::new(&t.0.join("native-snapshot.json"));
+        assert!(file.load().unwrap().is_empty(), "missing is empty");
+        let keys = vec![NativeKey {
+            config: DARK.into(),
+            key: ALL.into(),
+            previous: Some("x".into()),
+            mode: Some(0o644),
+            written: None,
+        }];
+        file.save(&keys).unwrap();
+        assert_eq!(file.load().unwrap(), keys);
+        std::fs::write(t.0.join("native-snapshot.json"), b"{").unwrap();
+        assert_eq!(file.load().unwrap_err().0, std::io::ErrorKind::InvalidData);
     }
 }

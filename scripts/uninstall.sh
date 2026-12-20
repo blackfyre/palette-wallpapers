@@ -11,22 +11,36 @@ if [ "$(id -u)" -eq 0 ]; then
 fi
 
 data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+case "$data_home" in
+    "$HOME"/.local/*) ;;
+    *) echo "uninstall.sh: XDG_DATA_HOME must be under ~/.local, as for install.sh" >&2; exit 1 ;;
+esac
 config_home=${XDG_CONFIG_HOME:-$HOME/.config}
 binary="$HOME/.local/libexec/palette-wallpapers/palette-wallpapers-service"
 unit="$data_home/systemd/user/palette-wallpapers.service"
 activation="$data_home/dbus-1/services/io.github.blackfyre.PaletteWallpapers1.service"
 
-# Remove activation first so nothing restarts the service while it is being removed.
-rm -f "$activation"
+# 1. Remove activation and the unit, and reload, so that no D-Bus call can start the service
+#    again; then stop the running instance.
+rm -f "$activation" "$unit"
+systemctl --user daemon-reload
 if systemctl --user --quiet is-active palette-wallpapers.service; then
     systemctl --user stop palette-wallpapers.service
 fi
+
+# 2. Restore the native background. The binary is the only tool that can, so it stays when the
+#    restore fails.
 if [ -x "$binary" ]; then
-    "$binary" --restore-native || echo "uninstall.sh: native background could not be fully restored" >&2
+    if ! "$binary" --restore-native; then
+        echo "uninstall.sh: the native background could not be restored; the service binary is kept." >&2
+        echo "uninstall.sh: retry with: \"$binary\" --restore-native, then run this script again." >&2
+        exit 1
+    fi
 fi
-rm -f "$unit" "$binary"
+
+# 3. Remove the binary.
+rm -f "$binary"
 rmdir "$HOME/.local/libexec/palette-wallpapers" 2>/dev/null || true
-systemctl --user daemon-reload
 
 echo "Removed the service. Your imported wallpapers and settings are kept in:"
 echo "  $data_home/palette-wallpapers"

@@ -54,8 +54,6 @@ pub struct State {
     pub inflight: Option<Inflight>,
     /// Removed entries whose directories still await deletion.
     pub pending_cleanup: Vec<String>,
-    /// Interim native adapter (issue #34): prior cosmic-bg values to restore.
-    pub native_snapshot: Vec<NativeKey>,
 }
 
 /// One library entry.
@@ -210,6 +208,8 @@ pub struct NativeKey {
     pub key: String,
     /// Previous file content; `None` when the key did not exist.
     pub previous: Option<String>,
+    /// Previous permission bits, restored with the content.
+    pub mode: Option<u32>,
     /// File content the service last wrote; `None` until the write is confirmed. A restore
     /// leaves the key alone when its current content differs, because native settings changed
     /// it since (spec `wallpaper-profiles`, "Native settings stay authoritative").
@@ -227,7 +227,6 @@ impl Default for State {
             receipts: Vec::new(),
             inflight: None,
             pending_cleanup: Vec::new(),
-            native_snapshot: Vec::new(),
         }
     }
 }

@@ -29,6 +29,11 @@ pub struct Paths {
     pub state_file: PathBuf,
     /// Previous validated state snapshot.
     pub previous_file: PathBuf,
+    /// Prior cosmic-bg key contents (issue #34), kept apart from the state so that restore can
+    /// always reach them.
+    pub snapshot_file: PathBuf,
+    /// Cooperative writer lock (spec `session-ownership`: runtime directory).
+    pub lock_file: PathBuf,
     /// Derived poster cache.
     pub posters: PathBuf,
     /// Runtime directory for the writer lock.
@@ -78,6 +83,8 @@ impl Paths {
             data: data.to_path_buf(),
             state_file: config.join("state.json"),
             previous_file: config.join("state.previous.json"),
+            snapshot_file: config.join("native-snapshot.json"),
+            lock_file: runtime.join("writer.lock"),
             config: config.to_path_buf(),
             posters: posters.to_path_buf(),
             runtime: runtime.to_path_buf(),

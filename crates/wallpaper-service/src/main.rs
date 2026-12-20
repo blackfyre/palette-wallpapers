@@ -44,10 +44,10 @@ fn refuse(euid: rustix::process::Uid) -> bool {
 
 /// Takes the cooperative library writer lock (spec `session-ownership`). `None` when another
 /// session holds it; this instance then runs read-only.
-fn writer_lock(data: &Path) -> std::io::Result<Option<OwnedFd>> {
+fn writer_lock(path: &Path) -> std::io::Result<Option<OwnedFd>> {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
     let fd = open(
-        data.join("writer.lock"),
+        path,
         OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         Mode::from_raw_mode(0o600),
     )?;
@@ -98,24 +98,22 @@ fn main() -> std::process::ExitCode {
 fn restore_native() -> Result<(), &'static str> {
     let paths = paths::Paths::from_env(|k| std::env::var_os(k)).map_err(|_| "paths")?;
     paths.create_all().map_err(|_| "directories")?;
-    let _lock = writer_lock(&paths.data)
+    let _lock = writer_lock(&paths.lock_file)
         .map_err(|_| "lock")?
         .ok_or("busy")?;
-    let store = state::Store::new(&paths.state_file, &paths.previous_file);
-    let mut current = match store.load().map_err(|_| "state")? {
-        state::Loaded::Valid(s) => *s,
-        state::Loaded::Fresh => return Ok(()),
-        state::Loaded::ReadOnly(_) => return Err("state"),
-    };
-    native::restore_all(&native::CosmicBg::user(), &mut current.native_snapshot)
-        .map_err(|_| "native")?;
-    store.commit(&current).map_err(|_| "commit")
+    // Only the snapshot file is read: a corrupt or newer state cannot block the restore.
+    let file = native::SnapshotFile::new(&paths.snapshot_file);
+    let mut keys = file.load().map_err(|_| "snapshot")?;
+    let result = native::restore_all(&native::CosmicBg::user(), &mut keys);
+    // Restored keys leave the record even when a later one fails.
+    file.save(&keys).map_err(|_| "snapshot")?;
+    result.map_err(|_| "native")
 }
 
 async fn run() -> Result<(), &'static str> {
     let paths = paths::Paths::from_env(|k| std::env::var_os(k)).map_err(|_| "paths")?;
     paths.create_all().map_err(|_| "directories")?;
-    let lock = writer_lock(&paths.data).map_err(|_| "lock")?;
+    let lock = writer_lock(&paths.lock_file).map_err(|_| "lock")?;
     let native = cosmic_session(|k| std::env::var_os(k)).then(native::CosmicBg::user);
     let core = core::Core::open(
         paths,
@@ -226,14 +224,15 @@ mod tests {
     fn writer_lock_is_exclusive() {
         let dir = std::env::temp_dir().join(format!("pw-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let first = writer_lock(&dir).unwrap();
+        let lock = dir.join("writer.lock");
+        let first = writer_lock(&lock).unwrap();
         assert!(first.is_some());
         assert!(
-            writer_lock(&dir).unwrap().is_none(),
+            writer_lock(&lock).unwrap().is_none(),
             "second holder is refused"
         );
         drop(first);
-        assert!(writer_lock(&dir).unwrap().is_some());
+        assert!(writer_lock(&lock).unwrap().is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

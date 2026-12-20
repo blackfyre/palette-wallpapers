@@ -225,6 +225,7 @@ fn stage_folder(source: &Path, staging: &Path, guard: &Guard<'_>) -> Result<(), 
     util::write_new_synced(&staging.join(MANIFEST_FILE), &manifest_bytes)
         .map_err(|e| io_fail(&e))?;
     let mut done = manifest_bytes.len() as u64;
+    let mut created: Vec<PathBuf> = Vec::new();
     guard.progress.completed.store(done, Ordering::SeqCst);
     for (relative, handle) in opened {
         guard.check()?;
@@ -234,10 +235,21 @@ fn stage_folder(source: &Path, staging: &Path, guard: &Guard<'_>) -> Result<(), 
             && parent != staging
         {
             util::private_dir(parent).map_err(|e| io_fail(&e))?;
+            // Every nested directory up to staging is flushed before commit.
+            for dir in parent.ancestors().take_while(|d| *d != staging) {
+                if !created.iter().any(|c| c == dir) {
+                    created.push(dir.to_owned());
+                }
+            }
         }
         util::write_new_synced(&target, &bytes).map_err(|e| io_fail(&e))?;
         done += bytes.len() as u64;
         guard.progress.completed.store(done, Ordering::SeqCst);
+    }
+    // Deepest first, so each directory's own entry is durable in its parent.
+    created.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+    for d in &created {
+        util::sync_dir(d).map_err(|e| io_fail(&e))?;
     }
     // Source handles are closed here; validation reads only the staged copy.
     drop(dir);

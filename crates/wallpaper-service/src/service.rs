@@ -120,25 +120,52 @@ impl Service {
                 }
             })
         };
-        let (id, outcome) = match tokio::task::spawn_blocking(move || work.run()).await {
-            Ok(r) => r,
-            Err(_) => (
-                job_id.clone(),
-                Err(library::ImportFail {
-                    code: ErrorCode::IoFailure,
-                    field: None,
-                }),
-            ),
-        };
-        let events = {
-            let mut c = core.lock().await;
-            c.finish_import(&id, outcome);
-            c.take_events()
-        };
+        let deadline = work.deadline();
+        let task = tokio::task::spawn_blocking(move || work.run());
+        let events = supervise(&core, &job_id, deadline, task).await;
         progress_view.abort();
         emit(&conn, events).await;
     }
 }
+
+type ImportTask = tokio::task::JoinHandle<(JobId, Result<library::Staged, library::ImportFail>)>;
+
+/// Waits for the import worker, but never past its deadline: a worker blocked in a read (for
+/// example on a stalled mount) cannot keep the service `Busy`. The job then ends with `Timeout`.
+/// The dropped handle detaches the worker; the cancel flag stops it at its next check, it
+/// removes its own staging on that error, and start-up clears anything left.
+async fn supervise(
+    core: &Arc<Mutex<Core>>,
+    job_id: &JobId,
+    deadline: std::time::Instant,
+    task: ImportTask,
+) -> Vec<Event> {
+    let at = tokio::time::Instant::from_std(deadline);
+    match tokio::time::timeout_at(at, task).await {
+        Ok(joined) => {
+            let (id, outcome) = joined.unwrap_or_else(|_| {
+                (
+                    job_id.clone(),
+                    Err(library::ImportFail {
+                        code: ErrorCode::IoFailure,
+                        field: None,
+                    }),
+                )
+            });
+            let mut c = core.lock().await;
+            c.finish_import(&id, outcome);
+            c.take_events()
+        }
+        Err(_elapsed) => {
+            crate::diag::log("import.deadline", &[]);
+            let mut c = core.lock().await;
+            c.expire_import(job_id);
+            c.take_events()
+        }
+    }
+}
+
+impl Service {}
 
 impl Handler for Service {
     fn new_reference(&self) -> ReferenceId {
@@ -451,5 +478,45 @@ mod tests {
             ipc_contract::PresentationState::Static
         );
         drop(env);
+    }
+
+    #[tokio::test]
+    async fn a_blocked_import_ends_at_its_deadline() {
+        // Review of PR 40, S5: a worker stuck in a read must not keep imports Busy.
+        let root = std::env::temp_dir().join(format!("pw-deadline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _env = Env(root.clone());
+        std::fs::create_dir_all(root.join("drm")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let png = root.join("src/a.png");
+        std::fs::write(&png, png_rgb(1, 1, [0, 0, 0])).unwrap();
+        let paths = Paths::under(
+            &root.join("data"),
+            &root.join("config"),
+            &root.join("cache"),
+            &root.join("run"),
+        );
+        let core = Arc::new(Mutex::new(
+            Core::open(paths, None, root.join("drm"), true).unwrap(),
+        ));
+        let req = ipc_contract::requests::StartImport {
+            request_id: RequestId::from_random_bytes([3; 16]),
+            kind: ImportKind::File,
+            local_path: png.to_str().unwrap().into(),
+        };
+        let StartedImport::New(work) = core.lock().await.start_import(&req).unwrap() else {
+            panic!()
+        };
+        let job = work.job_id.clone();
+        let task = tokio::task::spawn_blocking(move || {
+            std::thread::sleep(Duration::from_secs(2)); // A stalled mount.
+            work.run()
+        });
+        let started = std::time::Instant::now();
+        supervise(&core, &job, started + Duration::from_millis(100), task).await;
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let j = core.lock().await.job(&job).unwrap();
+        assert_eq!(j.state, JobState::Failed);
+        assert_eq!(j.error.unwrap().code, ErrorCode::Timeout);
     }
 }

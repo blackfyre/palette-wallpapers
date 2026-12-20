@@ -53,10 +53,10 @@
 
 ## Implementation notes
 
-- **Interim native still adapter (issue #34).** With G1 not passed, "present" means writing the stock cosmic-bg configuration through cosmic-config for the theme mode on screen: `same-on-all` and `all` for the default, `output.<connector>` and `backgrounds` for a display. Prior key contents are recorded durably before the first write and restored on RestoreNative and by `scripts/uninstall.sh` (`--restore-native`). A key changed by native settings after the service's last write is left as the user set it. Only one-layer still scenes are applied; Apply with an animated wallpaper returns `Unavailable`, and `gpu_animation` is false. The theme bundle is not synchronised.
+- **Interim native still adapter (issue #34).** With G1 not passed, "present" means writing the stock cosmic-bg configuration through cosmic-config for both theme modes (dark and light): `same-on-all` and `all` for the default, `output.<connector>` and `backgrounds` for a display. Prior key contents and file modes are recorded durably in `native-snapshot.json`, apart from the state, before the first write, and restored on RestoreNative, in read-only native mode and by `scripts/uninstall.sh` (`--restore-native`, which reads only the snapshot). Symbolic-link keys are never written. A key changed by native settings after the service's last write is left as the user set it. Only one-layer still scenes are applied; Apply with an animated wallpaper returns `Unavailable`, and `gpu_animation` is false. The theme bundle is not synchronised.
 - **2.3** The injected failure is a native configuration write failure after commit: the output reports `degraded` with an error and the durable selection stays. There is no GPU renderer yet.
 - **2.5** Outputs are discovered from DRM connectors in sysfs every 5 seconds; cosmic-comp names Wayland outputs after the same connectors. A Wayland-based discovery belongs to the G1 renderer owner.
-- **3.2** No older schema exists, so the migration framework is the version gate in `state::parse`: newer or older versions run read-only and leave the file untouched.
+- **3.2** No older schema exists, so the migration framework is the version gate in `state::parse`: newer or older versions run read-only in native mode (the desktop is restored from the separate snapshot) and leave the file untouched.
 - **3.3** The poster cache is in memory (128 MiB LRU), so deleting it is a restart; posters regenerate on request.
 - **4.6** Availability compares recorded file sizes cheaply; Apply, posters and previews validate the managed bytes again, and a failure marks the entry `invalid` until it is removed and imported again.
 - **5.1** Previews use the scene-core reference renderer (`SceneRenderer`), 15 FPS by wall-clock time, latest frame only. Peer disappearance is taken from `NameOwnerChanged`.
@@ -65,7 +65,7 @@
 
 - **4.7** Restart tests cover a crash during staging (in-flight import becomes a failed receipt, staging cleaned), an orphan library directory, newer state, disk full and sync failure at the state layer, and a native write failure after commit. A crash after the data rename, after the state rename and during removal are not yet covered as restart tests.
 - **6.1** The peer-to-peer D-Bus test covers GetStatus, StartImport, GetImportJob, ListWallpapers, GetPoster, the preview methods and Apply. The other methods are tested at the core level, not over a bus, and there is no private-bus (dbus-daemon) suite for the service.
-- **6.2** Session scoping (DoNotQueue bus name) and the cooperative writer lock with read-only `Busy` exist and have unit tests. The two-session test on a private bus does not exist.
+- **6.2** Session scoping (DoNotQueue bus name) and the cooperative writer lock in the runtime directory with read-only `Busy` exist and have unit tests. The two-session test on a private bus does not exist.
 - **7.1** Logging writes structured lines to standard error, which the user unit sends to the journal (design allows the journal). Redaction is by a restricted API (event names and codes only, filtered character set), not by type; there are no rotated files.
 - **7.2** No diagnostic status or export exists.
 - **8.1, 8.2** Need G1.

@@ -14,12 +14,12 @@ use ipc_contract::{
 };
 
 use crate::library::{self, ImportFail, Picture, Progress, Staged};
-use crate::native::{self, CosmicBg, Desired, Still, Want};
+use crate::native::{self, CosmicBg, Desired, SnapshotFile, Still, Want};
 use crate::outputs::{self, Connected, Detected};
 use crate::paths::Paths;
 use crate::profiles::{self, OutputView};
 use crate::state::{
-    CommitError, Entry, Inflight, Loaded, MAX_ENTRIES, MAX_LIBRARY_BYTES, MAX_RECEIPTS,
+    CommitError, Entry, Inflight, Loaded, MAX_ENTRIES, MAX_LIBRARY_BYTES, MAX_RECEIPTS, NativeKey,
     RECEIPT_TTL_SECS, Receipt, State, Store,
 };
 use crate::util;
@@ -98,6 +98,12 @@ pub struct Core {
     epoch: EpochId,
     revision: u64,
     native: Option<CosmicBg>,
+    /// Holds the cooperative writer lock.
+    writer: bool,
+    /// Prior cosmic-bg key contents; `None` when the snapshot file is unreadable, which stops
+    /// every native write.
+    snapshot: Option<Vec<NativeKey>>,
+    snapshot_file: SnapshotFile,
     drm_dir: PathBuf,
     connected: Vec<Connected>,
     presentation: HashMap<String, (PresentationState, Option<Error>)>,
@@ -169,6 +175,17 @@ impl Core {
         if read_only.is_none() && !writer {
             read_only = Some(ReadOnly::Lock);
         }
+        let snapshot_file = SnapshotFile::new(&paths.snapshot_file);
+        let snapshot = match snapshot_file.load() {
+            Ok(keys) => Some(keys),
+            Err(_) => {
+                crate::diag::log("native.snapshot_unreadable", &[]);
+                None
+            }
+        };
+        if writer {
+            remove_stale_temp_files(&paths.config);
+        }
         let mut core = Self {
             paths,
             store,
@@ -177,6 +194,9 @@ impl Core {
             epoch: EpochId::from_random_bytes(util::random_bytes()),
             revision: 1,
             native,
+            writer,
+            snapshot,
+            snapshot_file,
             drm_dir,
             connected: Vec::new(),
             presentation: HashMap::new(),
@@ -224,6 +244,14 @@ impl Core {
         if let Ok(dir) = std::fs::read_dir(&self.paths.library) {
             for item in dir.flatten() {
                 let name = item.file_name();
+                // Only app-owned entries: real directories named like a wallpaper ID. Unknown
+                // files, links and other names stay untouched (spec "Unknown file in data
+                // directory").
+                let app_owned = name.to_str().is_some_and(|n| WallpaperId::parse(n).is_ok())
+                    && std::fs::symlink_metadata(item.path()).is_ok_and(|m| m.file_type().is_dir());
+                if !app_owned {
+                    continue;
+                }
                 let known = name
                     .to_str()
                     .is_some_and(|n| next.library.iter().any(|e| e.id == n));
@@ -391,22 +419,28 @@ impl Core {
             default: default_still,
             outputs: wants,
         };
-        let native_result = match (&self.native, self.read_only) {
-            (Some(bg), None) => {
-                let store = &self.store;
-                let mut snapshot = self.state.native_snapshot.clone();
-                let mut next = self.state.clone();
-                let r = native::apply(bg, &mut snapshot, &desired, |s| {
-                    next.native_snapshot = s.to_vec();
-                    store
-                        .commit(&next)
-                        .map_err(|_| native::NativeError(std::io::ErrorKind::Other))
-                });
-                self.state.native_snapshot = snapshot;
-                r.map_err(|_| ErrorCode::IoFailure)
+        // Read-only native mode (newer or invalid state): the desktop goes back to native.
+        let desired = match self.read_only {
+            Some(ReadOnly::State) => Desired {
+                default: None,
+                outputs: desired
+                    .outputs
+                    .into_iter()
+                    .map(|(c, _)| (c, Want::Inherit))
+                    .collect(),
+            },
+            _ => desired,
+        };
+        let may_write = self.writer && self.read_only != Some(ReadOnly::Lock);
+        let native_result = match (&self.native, self.snapshot.as_mut()) {
+            (Some(bg), Some(snapshot)) if may_write => {
+                let file = &self.snapshot_file;
+                native::apply(bg, snapshot, &desired, |s| file.save(s)).map_err(|e| match e.0 {
+                    std::io::ErrorKind::Unsupported => ErrorCode::Unavailable,
+                    _ => ErrorCode::IoFailure,
+                })
             }
-            (None, _) => Err(ErrorCode::Unavailable),
-            (Some(_), Some(_)) => Err(ErrorCode::Unavailable),
+            _ => Err(ErrorCode::Unavailable),
         };
         for c in &self.connected {
             let (profile, _) = self.effective(&c.id);
@@ -835,7 +869,28 @@ impl Core {
     /// Finishes the running import with the worker's outcome: commit or terminal receipt.
     pub fn finish_import(&mut self, job_id: &JobId, outcome: Result<Staged, ImportFail>) {
         let Some(job) = self.job.take_if(|j| j.id == *job_id) else {
+            // A job that already ended (deadline) finishing late: drop its staged copy.
+            if let Ok(staged) = outcome {
+                let _ = std::fs::remove_dir_all(&staged.dir);
+            }
             return;
+        };
+        // CancelImport and this commit both run under the core lock, so a cancel accepted
+        // before the commit starts always wins (spec "Cancel during validation").
+        let outcome = match outcome {
+            Ok(staged)
+                if job
+                    .progress
+                    .cancel
+                    .load(std::sync::atomic::Ordering::SeqCst) =>
+            {
+                let _ = std::fs::remove_dir_all(&staged.dir);
+                Err(ImportFail {
+                    code: ErrorCode::Cancelled,
+                    field: None,
+                })
+            }
+            other => other,
         };
         job.progress.stage.store(
             library::stage::COMMITTING,
@@ -920,6 +975,24 @@ impl Core {
         receipt.wallpaper_id = None;
         receipt.error_code = Some(ErrorCode::IoFailure.as_str().into());
         self.state.receipts.push(receipt);
+    }
+
+    /// Ends a running import that passed its deadline while the worker is blocked (for
+    /// example on a stalled mount). The worker stops at its next check; a late result is
+    /// discarded and its staging removed.
+    pub fn expire_import(&mut self, job_id: &JobId) {
+        if let Some(job) = self.job.as_ref().filter(|j| j.id == *job_id) {
+            job.progress
+                .cancel
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.finish_import(
+                job_id,
+                Err(ImportFail {
+                    code: ErrorCode::Timeout,
+                    field: None,
+                }),
+            );
+        }
     }
 
     /// GetImportJob.
@@ -1147,6 +1220,12 @@ pub struct ImportWork {
 }
 
 impl ImportWork {
+    /// Processing deadline.
+    #[must_use]
+    pub fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
     /// Runs the staging and validation (blocking).
     pub fn run(self) -> (JobId, Result<Staged, ImportFail>) {
         let r = library::stage_import(
@@ -1192,6 +1271,26 @@ fn prune_receipts(state: &mut State, now: u64) {
         .retain(|r| now.saturating_sub(r.completed_at) < RECEIPT_TTL_SECS);
     let excess = state.receipts.len().saturating_sub(MAX_RECEIPTS);
     state.receipts.drain(..excess);
+}
+
+/// Removes temporary files left by an interrupted state or snapshot write.
+fn remove_stale_temp_files(dir: &Path) {
+    let Ok(items) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for item in items.flatten() {
+        let name = item.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let ours = [".state.", ".prev.", ".native-snapshot."]
+            .iter()
+            .any(|p| name.starts_with(p));
+        if ours
+            && name.ends_with(".tmp")
+            && std::fs::symlink_metadata(item.path()).is_ok_and(|m| m.file_type().is_file())
+        {
+            let _ = std::fs::remove_file(item.path());
+        }
+    }
 }
 
 fn clear_dir(dir: &Path) {
@@ -1470,14 +1569,124 @@ mod tests {
     fn orphan_directory_is_quarantined_not_deleted() {
         let env = Env::new("orphan");
         drop(env.open());
-        let stray = env.paths().library.join("stray");
-        std::fs::create_dir_all(&stray).unwrap();
-        std::fs::write(stray.join("art.png"), b"user art").unwrap();
+        let lib = env.paths().library;
+        let orphan = lib.join("44444444-4444-4444-8444-444444444444");
+        std::fs::create_dir_all(&orphan).unwrap();
+        std::fs::write(orphan.join("art.png"), b"user art").unwrap();
+        // Review of PR 40, S6: unknown names and plain files are not app-owned.
+        std::fs::create_dir_all(lib.join("stray")).unwrap();
+        std::fs::write(lib.join("notes.txt"), b"mine").unwrap();
         drop(env.open());
-        assert!(!stray.exists());
+        assert!(!orphan.exists());
         assert_eq!(
-            std::fs::read(env.paths().orphans.join("stray/art.png")).unwrap(),
+            std::fs::read(
+                env.paths()
+                    .orphans
+                    .join("44444444-4444-4444-8444-444444444444/art.png")
+            )
+            .unwrap(),
             b"user art"
+        );
+        assert!(lib.join("stray").is_dir(), "unknown directory untouched");
+        assert_eq!(
+            std::fs::read(lib.join("notes.txt")).unwrap(),
+            b"mine",
+            "unknown file untouched"
+        );
+    }
+
+    #[test]
+    fn cancel_accepted_after_validation_wins_over_the_commit() {
+        // Review of PR 40, S1.
+        let env = Env::new("cancel-late");
+        let mut core = env.open();
+        let req = StartImport {
+            request_id: request(1),
+            kind: ImportKind::File,
+            local_path: env.source("a.png", &png_rgb(2, 2, [1, 1, 1])),
+        };
+        let StartedImport::New(work) = core.start_import(&req).unwrap() else {
+            panic!()
+        };
+        let (id, outcome) = work.run();
+        assert!(outcome.is_ok(), "validated");
+        let accepted = core.cancel_import(&id).unwrap();
+        assert!(!accepted.state.is_terminal());
+        core.finish_import(&id, outcome);
+        assert_eq!(core.job(&id).unwrap().state, JobState::Cancelled);
+        assert!(list(&core, Sort::TitleAsc).is_empty(), "no entry");
+        assert!(
+            std::fs::read_dir(env.paths().staging)
+                .unwrap()
+                .next()
+                .is_none(),
+            "staging cleaned"
+        );
+    }
+
+    #[test]
+    fn expired_import_frees_the_job_slot() {
+        // Review of PR 40, S5: the deadline holds even while the worker is blocked.
+        let env = Env::new("expire");
+        let mut core = env.open();
+        let a = env.source("a.png", &png_rgb(1, 1, [0, 0, 0]));
+        let req = StartImport {
+            request_id: request(1),
+            kind: ImportKind::File,
+            local_path: a.clone(),
+        };
+        let StartedImport::New(work) = core.start_import(&req).unwrap() else {
+            panic!()
+        };
+        core.expire_import(&work.job_id);
+        let job = core.job(&work.job_id).unwrap();
+        assert_eq!(job.state, JobState::Failed);
+        assert_eq!(job.error.unwrap().code, ErrorCode::Timeout);
+        let next = StartImport {
+            request_id: request(2),
+            kind: ImportKind::File,
+            local_path: a,
+        };
+        assert!(core.start_import(&next).is_ok(), "not Busy any more");
+        // The blocked worker finishing late changes nothing.
+        let (id, outcome) = work.run();
+        core.finish_import(&id, outcome);
+        assert_eq!(
+            core.job(&id).unwrap().error.unwrap().code,
+            ErrorCode::Timeout
+        );
+    }
+
+    #[test]
+    fn corrupt_state_restores_native_from_its_own_snapshot() {
+        // Review of PR 40, S2.
+        let env = Env::new("corrupt-state");
+        let mut core = env.open();
+        let before = env.bg_all();
+        let id = import(
+            &mut core,
+            1,
+            &env.source("a.png", &png_rgb(2, 2, [9, 9, 9])),
+        )
+        .wallpaper_id
+        .unwrap();
+        apply(&mut core, Target::Default, &id).unwrap();
+        assert_ne!(env.bg_all(), before);
+        drop(core);
+        std::fs::write(env.paths().state_file, b"{ not json").unwrap();
+        let core = env.open();
+        assert!(core.status().service_error.is_some(), "read-only");
+        assert_eq!(env.bg_all(), before, "read-only native mode shows native");
+        assert_eq!(
+            std::fs::read(env.paths().state_file).unwrap(),
+            b"{ not json",
+            "file untouched"
+        );
+        assert!(
+            SnapshotFile::new(&env.paths().snapshot_file)
+                .load()
+                .unwrap()
+                .is_empty()
         );
     }
 
