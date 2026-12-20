@@ -25,6 +25,14 @@ git -C "$src" clean --quiet -fdx -e target
 git -C "$src" apply "$here/cosmic-bg-1.12.0-g1.patch"
 cp "$here/g1_adapter.rs" "$src/src/g1_adapter.rs"
 
+# MPL-2.0 notices: every patched or added source file must keep its header, and
+# the upstream licence file must be present in the build tree.
+for f in src/main.rs src/wallpaper.rs src/g1_adapter.rs; do
+  head -1 "$src/$f" | grep -qx '// SPDX-License-Identifier: MPL-2.0' \
+    || { echo "missing MPL-2.0 header in $f" >&2; exit 1; }
+done
+[ -f "$src/LICENSE.md" ] || { echo "upstream LICENSE.md missing" >&2; exit 1; }
+
 build_commit=$(git -C "$spike" rev-parse --short HEAD 2>/dev/null || echo unknown)
 dirty=$(git -C "$spike" status --porcelain -- . 2>/dev/null | grep -q . && echo "-dirty" || true)
 export G1_BUILD_COMMIT="$build_commit$dirty"

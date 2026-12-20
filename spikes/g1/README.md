@@ -26,6 +26,6 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-Licences: the workspace crates are MIT. `candidates/g1_adapter.rs` and `candidates/cosmic-bg-1.12.0-g1.patch` modify cosmic-bg and are MPL-2.0, per file.
+Licences: the workspace crates are MIT. `candidates/g1_adapter.rs` and `candidates/cosmic-bg-1.12.0-g1.patch` modify cosmic-bg and are MPL-2.0, per file, not MIT. Each carries an MPL-2.0 notice, and `candidates/LICENSE.MPL-2.0` is the licence text. `build.sh` fails if a patched file lost its upstream `SPDX-License-Identifier: MPL-2.0` header. The cosmic-bg source itself is cloned at build time into `target/`, which is not committed.
 
 Results: `docs/g1/phase1-report.md`. Plan: `docs/g1/test-plan.md`.

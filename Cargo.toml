@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# spikes/g1 is a separate, non-shipping workspace (G1 spike); keep it out of this one.
+exclude = ["spikes"]
 
 [workspace.package]
 edition = "2024"

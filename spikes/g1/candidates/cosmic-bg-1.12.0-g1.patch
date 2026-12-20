@@ -1,3 +1,13 @@
+SPDX-License-Identifier: MPL-2.0
+
+Patch against pop-os/cosmic-bg tag epoch-1.12.0 (commit 54c39c4f), for the G1
+spike only. It modifies files of cosmic-bg, which is licensed under the Mozilla
+Public License 2.0 (https://mozilla.org/MPL/2.0/; copy in LICENSE.MPL-2.0 beside
+this file). The patch and the files it produces stay under MPL-2.0, per file, and
+keep their upstream "SPDX-License-Identifier: MPL-2.0" headers. They are not
+covered by this repository's MIT licence. Applied by build.sh with `git apply`,
+which ignores this text before the first "diff --git" line.
+
 diff --git a/Cargo.lock b/Cargo.lock
 index 6322268..706ed4a 100644
 --- a/Cargo.lock
