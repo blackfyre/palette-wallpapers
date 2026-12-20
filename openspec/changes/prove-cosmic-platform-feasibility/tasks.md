@@ -10,12 +10,12 @@ Tasks marked "(boss runs)" log out, log in, stop cosmic-comp or cosmic-panel, su
 - [x] 1.2 Read cosmic-session start-up and cosmic-bg surface and configuration handling, and write `docs/g1/ownership-candidates.md` describing each §6 candidate; verify each candidate lists which §6 proof items it can address
 - [x] 1.3 Write a test plan for every G1 item with the exact steps and the evidence to capture, split into single-display steps and steps deferred until a second display is available, and verify it covers each requirement in `specs/platform-integration/spec.md`
 - [x] 1.4 Ask the boss for permission for each step that installs software, changes the session or replaces a binary, and record each answer in the test plan before the step runs (answered 2026-12-20; P1, P5 and P9 removed)
-- [ ] 1.5 (boss runs) Read the loaded GPU firmware versions and the default boot kernel with sudo (session S1), and record them in the matrix
+- [x] 1.5 (boss runs) Read the loaded GPU firmware versions and the default boot kernel with sudo (session S1), and record them in the matrix
 
 ## 2. GPU presentation prototype (single display)
 
-- [ ] 2.1 Add a non-shipping workspace member that presents a wgpu-rendered colour buffer on a configured layer surface, and verify it presents on DP-1 (probe built in `spikes/g1/`; 1770 frames presented on DP-1 without error in phase 1; the visual check is in session S2)
-- [ ] 2.2 Exercise fractional scaling, refresh change, rotation, and removal and re-add of DP-1, and verify the report records each result (scale, refresh and rotation done in phase 1, `docs/g1/phase1-report.md`; the cable replug is boss runs, session S2)
+- [x] 2.1 Add a non-shipping workspace member that presents a wgpu-rendered colour buffer on a configured layer surface, and verify it presents on DP-1 (probe built in `spikes/g1/`; 1770 frames presented on DP-1 without error in phase 1; the visual check passed in session S2, `docs/g1/s1-s2-report.md`)
+- [x] 2.2 Exercise fractional scaling, refresh change, rotation, and removal and re-add of DP-1, and verify the report records each result (scale, refresh and rotation done in phase 1, `docs/g1/phase1-report.md`; frame-callback refresh timing and the cable replug done in session S2, `docs/g1/s1-s2-report.md`)
 - [x] 2.3 Record adapter selection, same-device presentation and multi-adapter behaviour on the Intel Arc Pro B50 workstation, and verify the report states pass or fail per item
 
 ## 3. Ownership proof on real COSMIC (single display)

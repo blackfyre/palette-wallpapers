@@ -2,7 +2,7 @@
 
 This plan covers every requirement in `openspec/changes/prove-cosmic-platform-feasibility/specs/platform-integration/spec.md`. Each section gives the steps, the evidence to capture and the pass and fail criteria. G1 passes only when every section passes, including every step marked [deferred: second display]. Handover §6.1 states that source inspection, the preview window or one apparently good login cannot satisfy G1.
 
-Inputs: `docs/g1/compatibility-matrix.md` (version set), `docs/g1/ownership-candidates.md` (candidates and source findings) and `docs/g1/phase1-report.md` (results of the agent-run steps). The boss runs the steps marked [boss runs] from `docs/g1/boss-checklist.md`.
+Inputs: `docs/g1/compatibility-matrix.md` (version set), `docs/g1/ownership-candidates.md` (candidates and source findings) `docs/g1/phase1-report.md` (results of the agent-run steps) and `docs/g1/s1-s2-report.md` (results of sessions S1 and S2). The boss runs the steps marked [boss runs] from `docs/g1/boss-checklist.md`.
 
 ## Markers
 
@@ -58,8 +58,8 @@ The package-replacement variant of candidate 2 (an RPM that replaces `cosmic-bg`
 | 1 | A.1 | [agent] | Matrix | Done 2026-12-20 |
 | 2 | R6.1 to R6.7, R4.1 | [agent] [permission P7] | Boss's session, probe on `Layer::Bottom` | Done 2026-12-20 (phase 1) |
 | 3 | Candidate builds and nested smoke tests | [agent] | Nested cosmic-comp with temporary configuration | Done 2026-12-20 (phase 1) |
-| 4 | A.2 | [boss runs] | Session S1 | Open |
-| 5 | R6.8, R6.1 visual check, R5.1 | [boss runs] | Session S2 | Open |
+| 4 | A.2 | [boss runs] | Session S1 | Done 2026-12-20 |
+| 5 | R6.8, R6.1 visual check, R5.1 | [boss runs] | Session S2 | Done 2026-12-20 |
 | 6 | R1, R2.2, R3, R4.2 to R4.4, R5.2 to R5.5, R7 for candidate 1 | [boss runs] [permission P2, P3, P6, P8] | Session S3 | Open |
 | 7 | Same set for candidate 2 | [boss runs] [permission P2, P4, P6, P8] | Session S4 | Open |
 | 8 | All steps marked [deferred: second display] | [deferred: second display] [boss runs] | Session S5 | Deferred |
@@ -113,6 +113,8 @@ Steps: session S1 in `docs/g1/boss-checklist.md`.
 Evidence: both outputs in `docs/g1/evidence/S1/`. Update the matrix.
 
 Pass: GuC, HuC and DMC versions and the default boot kernel are in the matrix. If the default kernel is not 7.3.8-200.fc44, record that the next reboot changes the version set.
+
+Result (S1, 2026-12-20): pass. DMC v2.6, GuC 70.83.0 on GT0 and GT1, HuC 8.2.10. The default boot kernel is 7.3.9-200.fc44, so the next reboot changes the version set. Both are in the matrix.
 
 ### B.1 PATH order in the boss's session [agent]
 
@@ -229,7 +231,7 @@ Spec scenarios: "Session locks", "Resume from suspend". Source finding: cosmic-b
 
 | Step | Action | Marker |
 |---|---|---|
-| R5.1 | Baseline with stock cosmic-bg and the probe running on `Layer::Bottom`. Lock with `loginctl lock-session`. Note what is visible behind the lock screen: the native wallpaper, the probe, or neither. Unlock. | [boss runs] [single display] |
+| R5.1 | Baseline with stock cosmic-bg and the probe running on `Layer::Bottom`. Lock with `loginctl lock-session`. Note what is visible behind the lock screen: the native wallpaper, the probe, or neither. Unlock. | [boss runs] [single display]. Done in S2: the probe was not visible on the lock screen. Whether the native wallpaper was visible is not recorded. |
 | R5.2 | With the candidate managed on DP-1, lock with `loginctl lock-session`. Wait 60 s. Type a wrong password once, then unlock. | [boss runs] [single display] |
 | R5.3 | During R5.2, the candidate log records `show_on_lock` calls and frames presented while locked. The boss describes or photographs the lock screen, because the lock screen may block screenshots. | [boss runs] [single display] |
 | R5.4 | With the candidate managed, run `systemctl suspend`. Wait at least 2 minutes. Wake with a key press. | [boss runs] [permission P8] [single display] |
@@ -251,18 +253,18 @@ Spec scenarios: "Output removed during presentation", "Adapter selection on the 
 
 | Step | Action | Marker |
 |---|---|---|
-| R6.1 | Run `g1-layer-probe --output DP-1 --adapter auto --fps 30 --pace timer --duration 60`. | [agent] [single display]. Done in phase 1. The visual check is in S2. |
+| R6.1 | Run `g1-layer-probe --output DP-1 --adapter auto --fps 30 --pace timer --duration 60`. | [agent] [single display]. Done in phase 1. The visual check passed in S2. |
 | R6.2 | Record the adapter list and the selected adapter. Run again with `--adapter llvmpipe`, and record whether presentation works and at what frame rate. | [agent] [single display]. Done in phase 1. |
 | R6.3 | Record same-device presentation: the adapter that renders must be the one that the compositor scans out from (`card0`, Arc Pro B50). Record the surface formats and present modes offered. | [agent] [single display]. Done in phase 1. |
 | R6.4 | Close the probe with SIGINT and SIGTERM, one run each. Record a clean surface release and exit code 0, and no protocol error. | [agent] [single display]. Done in phase 1. |
 | R6.5 | Fractional scale: with the probe running, set DP-1 to scale 1.25, then 1.5, then 1. Record the logical size, buffer size and scale per configure. | [agent] [permission P7] [single display]. Done in phase 1. |
-| R6.6 | Refresh: set DP-1 to 143.975 Hz, then 59.973 Hz. Record presentation timing before and after. | [agent] [permission P7] [single display]. Done in phase 1 with timer pacing. Frame-callback timing is in S2. |
+| R6.6 | Refresh: set DP-1 to 143.975 Hz, then 59.973 Hz. Record presentation timing before and after. | [agent] [permission P7] [single display]. Done in phase 1 with timer pacing. Done in S2 with frame-callback pacing: 60, then 144, then 60 callbacks per second. |
 | R6.7 | Rotation: as R4.1. Record the transform and buffer size per configure. | [agent] [permission P7] [single display]. Done in phase 1. |
-| R6.8 | Output removal with one display: unplug DP-1's cable for 10 s, then replug it. Record the output removal event, the surface release, the absence of a crash or protocol error, and the surface recreation on replug. | [boss runs] [permission P7] [single display] |
+| R6.8 | Output removal with one display: unplug DP-1's cable for 10 s, then replug it. Record the output removal event, the surface release, the absence of a crash or protocol error, and the surface recreation on replug. | [boss runs] [permission P7] [single display]. Done in S2. |
 | R6.9 | Output removal with two displays: run the probe on both outputs. Unplug the second display. Record that the probe releases that surface without a crash or protocol error, and that DP-1 keeps presenting with an uninterrupted frame counter. Replug it. | [deferred: second display] |
 | R6.10 | Distinct scale and refresh: run the probe on both outputs with different scales and refresh rates. Record per-output buffer size, scale and presentation rate. | [deferred: second display] |
 
-Evidence: probe logs in `docs/g1/evidence/phase1/` and `docs/g1/evidence/S2/`. Results: `docs/g1/phase1-report.md`.
+Evidence: probe logs in `docs/g1/evidence/phase1/` and `docs/g1/evidence/S2/`. Results: `docs/g1/phase1-report.md` and `docs/g1/s1-s2-report.md`. R6.1 to R6.8 passed on the single display.
 
 Pass: the probe presents correctly in every step, follows every configure, releases surfaces on removal without a crash or protocol error, and the report states the selected adapter and the same-device result. If wgpu cannot do this, the report records the concrete limitation and evaluates raw Vulkan (handover §4.2).
 

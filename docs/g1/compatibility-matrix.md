@@ -3,8 +3,8 @@
 The table below records the target system for the G1 platform feasibility spike. Handover §6.1 requires exact versions. Support is declared only for verified combinations.
 
 - **Recorded:** 2026-12-20, from the running session on the target workstation.
-- **Method:** read-only queries only. No package was installed, and no COSMIC process, setting or session file was changed. The commands appear in the last column.
-- **G1 status for this combination:** not verified. No G1 check has run. This matrix records the target, not a supported combination.
+- **Method:** read-only queries only. No package was installed, and no COSMIC process, setting or session file was changed. The commands appear in the last column. The boss read the root-only fields in session S1 on 2026-12-20 (`docs/g1/evidence/S1/`).
+- **G1 status for this combination:** not verified. Phase 1, S1 and S2 ran on this version set (`docs/g1/phase1-report.md`, `docs/g1/s1-s2-report.md`). The ownership steps and the second-display steps have not run. This matrix records the target, not a supported combination.
 
 ## Version set under test
 
@@ -24,12 +24,13 @@ The table below records the target system for the G1 platform feasibility spike.
 | Session type | Wayland. logind session 10: `Type=wayland`, `Desktop=COSMIC`, `Service=cosmic-greeter`, `Seat=seat0`, `VTNr=1`. `XDG_CURRENT_DESKTOP=COSMIC`, `WAYLAND_DISPLAY=wayland-1`. | `loginctl show-session`, environment |
 | Display manager | `greetd-0.10.3-6.fc44` with `cosmic-greeter-1.12.0-2.fc44`, session entry `/usr/share/wayland-sessions/cosmic.desktop` (`Exec=/usr/bin/start-cosmic`) | `rpm -q`, `/etc/greetd/cosmic-greeter.toml` |
 | systemd | `systemd-259.10-1.fc44`. `cosmic-session` places each component in a transient user scope, for example `app.slice/cosmic-bg.scope`. | `rpm -q`, `/proc/<pid>/cgroup` |
-| Kernel (running) | `7.3.8-200.fc44.x86_64`, `#1 SMP PREEMPT_DYNAMIC Sun Dec 6 18:00:04 UTC 2026` | `uname -r`, `uname -v` |
-| Kernel (installed, not running) | `7.3.7-200.fc44`, `7.3.9-200.fc44`. A reboot can select 7.3.9, which would change the version set. | `rpm -q kernel-core` |
+| Kernel (running) | `7.3.8-200.fc44.x86_64`, `#1 SMP PREEMPT_DYNAMIC Sun Dec 6 18:00:04 UTC 2026`. Phase 1, S1 and S2 ran on this kernel. | `uname -r`, `uname -v` |
+| Kernel (default boot) | `7.3.9-200.fc44.x86_64` (`/boot/vmlinuz-7.3.9-200.fc44.x86_64`). The next reboot starts 7.3.9, not the running 7.3.8. That changes the version set: test plan R8 then requires a new matrix column and a rerun of the completed steps. No G1 step has run on 7.3.9. | `sudo grubby --default-kernel` (S1) |
+| Kernel (installed, not running) | `7.3.7-200.fc44`, `7.3.9-200.fc44` | `rpm -q kernel-core` |
 | GPU | Intel Arc Pro B50, Battlemage G21, PCI `03:00.0`, ID `8086:e212`, subsystem `8086:1114`, one tile (`tile0`), 16303 MB video memory | `lspci -nnk`, `/sys/class/drm/card0/device/*`, `glxinfo -B` |
 | GPU kernel driver | `xe`, in-tree module of kernel 7.3.8-200.fc44 (`/lib/modules/7.3.8-200.fc44.x86_64/kernel/drivers/gpu/drm/xe/xe.ko.xz`). The module has no separate version string. | `lspci -k`, `modinfo xe` |
 | GPU firmware package | `intel-gpu-firmware-20261124-1.fc44`, `linux-firmware-20261124-1.fc44`. Files requested by `xe` for Battlemage: `xe/bmg_guc_70.bin`, `xe/bmg_huc.bin`, `i915/bmg_dmc.bin`. All three are present. | `rpm -q`, `modinfo xe`, `ls /usr/lib/firmware` |
-| GPU firmware (loaded versions) | Not determined. The GuC, HuC and DMC versions appear only in the kernel log or debugfs. Both need root (`dmesg: Operation not permitted`, `/sys/kernel/debug: Permission denied`). See test plan step A.2. | `dmesg`, `journalctl -k` |
+| GPU firmware (loaded versions) | Under kernel 7.3.8-200.fc44: DMC v2.6 (`i915/bmg_dmc.bin`). GuC 70.83.0 on GT0 and on GT1 (`xe/bmg_guc_70.bin`). HuC 8.2.10 on GT1 (`xe/bmg_huc.bin`). Not read under 7.3.9. | `sudo dmesg` (S1, test plan step A.2) |
 | Mesa | `26.3.2-3.fc44` (`mesa-vulkan-drivers`, `mesa-dri-drivers`, `mesa-libEGL`, `mesa-libgbm`) | `rpm -q` |
 | Vulkan | Loader `vulkan-loader-1.4.341.0-1.fc44`. GPU0: Intel ANV (`DRIVER_ID_INTEL_OPEN_SOURCE_MESA`), API 1.4.363, driver 26.3.2, conformance 1.4.0.0, discrete GPU. GPU1: llvmpipe (LLVM 22.1.8), CPU type. | `vulkaninfo --summary` |
 | OpenGL | 4.6 Core Profile, Mesa 26.3.2, renderer `Mesa Intel(R) Arc(tm) Pro B50 Graphics (BMG G21)` | `glxinfo -B` |
@@ -115,6 +116,5 @@ Build and run: `gcc -o reg reg.c $(pkg-config --cflags --libs wayland-client) &&
 
 | Field | Why it is open | How it is closed |
 |---|---|---|
-| Loaded GuC, HuC and DMC firmware versions | Needs root to read the kernel log | Test plan step A.2 [boss at desk] |
-| Default boot kernel | `/boot/grub2/grubenv` and `/boot/loader/entries` need root | Test plan step A.2 [boss at desk] |
+| Version set under kernel 7.3.9-200.fc44 | The default boot kernel differs from the running one. No step has run on 7.3.9. | After the next reboot, record `uname -r` and the firmware versions again (S1 steps 2 and 3), and add a column for the new set (test plan R8) |
 | Second display model, mode, scale and refresh | No second display yet | Test plan section D [deferred: second display] |
