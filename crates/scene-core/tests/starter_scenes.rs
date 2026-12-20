@@ -3,9 +3,9 @@
 //!
 //! Each package in `scenes/starter/<name>` has a `scenes/expected/<name>/checkpoints.json`
 //! listing render checkpoints: a time, a target (`native` canvas 1:1 or the
-//! 640 × 360 `preview` fit box) and either a golden PNG with a per-channel
-//! tolerance or `equals`, the name of an earlier checkpoint whose render must
-//! be identical. The test loads each package through the validator and the CPU
+//! 640 × 360 `preview` fit box) and one of: a golden PNG with a per-channel
+//! tolerance; `equals`, an earlier checkpoint whose render must be identical;
+//! or `differs_from`, an earlier checkpoint whose render must differ. The test loads each package through the validator and the CPU
 //! reference renderer and compares.
 //!
 //! To regenerate the golden PNGs after an intended rendering change, run
@@ -118,7 +118,11 @@ fn check_package(name: &str) -> Vec<String> {
                 .iter()
                 .all(|pixel| pixel[3] == 255)
         );
-        if let Some(other) = checkpoint["equals"].as_str() {
+        if let Some(other) = checkpoint["differs_from"].as_str() {
+            if renders.get(other).is_none_or(|earlier| *earlier == frame) {
+                failures.push(format!("{name}/{label}: render equals checkpoint {other}"));
+            }
+        } else if let Some(other) = checkpoint["equals"].as_str() {
             if renders.get(other) != Some(&frame) {
                 failures.push(format!(
                     "{name}/{label}: render differs from checkpoint {other}"

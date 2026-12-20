@@ -11,8 +11,11 @@ use std::collections::BTreeMap;
 use png::{BlendOp, DisposeOp};
 use serde_json::{Value, json};
 
-use common::{TestFrame, build_apng, indexed_png_with, rgba_png_with};
-use scene_core::apng::{ApngPlayer, ApngTimeline, ReconstructionLimits, decode_apng};
+use common::{
+    TestFrame, apng_from_streams, build_apng, indexed_png_with, raw_apng, rgba_png_with,
+    rgba_scanlines, zlib_stored,
+};
+use scene_core::apng::{Apng, ApngPlayer, ApngTimeline, ReconstructionLimits, decode_apng};
 use scene_core::colour::{Linear, Premul, linear_to_srgb};
 use scene_core::geometry::{OutputGeometry, Rect, ScalingMode, Transform, fit_size, place};
 use scene_core::manifest::{Sampling, parse_manifest};
@@ -57,11 +60,12 @@ fn limits(max_steps: u32, checkpoint_interval: u32) -> ReconstructionLimits {
     ReconstructionLimits {
         max_steps,
         checkpoint_interval,
+        partial_work: true,
     }
 }
 
 fn player(bytes: &[u8], limits: ReconstructionLimits) -> ApngPlayer {
-    ApngPlayer::new(decode_apng(bytes).unwrap(), limits)
+    ApngPlayer::new(decode_apng(bytes).unwrap(), limits).unwrap()
 }
 
 /// Presents frame `index` of the first playthrough.
@@ -253,7 +257,7 @@ fn default_image_is_never_a_frame() {
     let bytes = build_apng(4, 4, 0, Some(YELLOW), &frames);
     let apng = decode_apng(&bytes).unwrap();
     assert_eq!(apng.frames.len(), 2);
-    let mut player = ApngPlayer::new(apng, limits(64, 0));
+    let mut player = ApngPlayer::new(apng, limits(64, 0)).unwrap();
     let yellow = Premul::from_srgba(YELLOW);
     for t in (0..1_000).step_by(25) {
         assert!(player.present(SceneTime::from_millis(t)));
@@ -380,6 +384,124 @@ fn renderer_reports_degradation() {
     let frame = renderer.render(late, RenderTarget::Native);
     assert!(frame.degraded);
     assert_eq!(renderer.apng_frame(0), Some(0));
+}
+
+#[test]
+fn without_partial_work_every_frame_is_reached_in_one_presentation() {
+    let bytes = build_apng(12, 12, 0, None, &mixed_frames());
+    let mut reference = player(&bytes, limits(64, 0));
+    assert!(show(&mut reference, 7));
+    let no_work = ReconstructionLimits {
+        partial_work: false,
+        ..limits(2, 0)
+    };
+    let mut player = player(&bytes, no_work);
+    assert!(show(&mut player, 7));
+    assert!(!player.is_degraded());
+    assert_eq!(player.canvas(), reference.canvas());
+}
+
+#[test]
+fn player_rejects_inconsistent_frames() {
+    let valid = || decode_apng(&build_apng(12, 12, 0, None, &mixed_frames()[..1])).unwrap();
+    assert!(ApngPlayer::new(valid(), limits(64, 0)).is_some());
+    let broken: [fn(&mut Apng); 5] = [
+        |apng| apng.frames[0].pixels.truncate(4),
+        |apng| apng.frames[0].x = 1,
+        |apng| apng.frames[0].width = 0,
+        |apng| apng.frames[0].delay = (0, 100),
+        |apng| apng.frames.clear(),
+    ];
+    for (index, edit) in broken.iter().enumerate() {
+        let mut apng = valid();
+        edit(&mut apng);
+        assert!(
+            ApngPlayer::new(apng, limits(64, 0)).is_none(),
+            "case {index}"
+        );
+    }
+}
+
+fn patterned(rect: (u32, u32, u32, u32), seed: u8, blend: BlendOp) -> TestFrame {
+    let (_, _, width, height) = rect;
+    let mut frame = TestFrame::solid(rect, CLEAR, DisposeOp::None, blend);
+    frame.rgba = (0..width * height * 4)
+        .map(|value| u8::try_from((value * 37 + u32::from(seed)) % 256).unwrap())
+        .collect();
+    frame
+}
+
+#[test]
+fn interlaced_subframes_decode_like_non_interlaced_ones() {
+    // A 3 × 5 subframe at (2, 1) exercises the full-image stride that png 0.18
+    // uses for interlaced subframes (apng.rs).
+    let frames = || {
+        vec![
+            patterned((0, 0, 7, 9), 1, BlendOp::Source),
+            patterned((2, 1, 3, 5), 2, BlendOp::Over),
+        ]
+    };
+    let interlaced = decode_apng(&raw_apng(7, 9, true, frames())).unwrap();
+    let progressive = decode_apng(&raw_apng(7, 9, false, frames())).unwrap();
+    assert_eq!(interlaced, progressive);
+    for (decoded, source) in interlaced.frames.iter().zip(frames()) {
+        assert_eq!(decoded.pixels, source.rgba);
+    }
+}
+
+#[test]
+fn a_4k_apng_with_two_frames_fits_the_default_budget() {
+    let (width, height) = (3840, 2160);
+    let full = TestFrame::solid(
+        (0, 0, width, height),
+        CLEAR,
+        DisposeOp::None,
+        BlendOp::Source,
+    );
+    let lines = rgba_scanlines(
+        width,
+        height,
+        &vec![0; (width * height * 4) as usize],
+        false,
+    );
+    let dot = TestFrame::solid((0, 0, 1, 1), RED, DisposeOp::None, BlendOp::Over);
+    let dot_stream = zlib_stored(&rgba_scanlines(1, 1, &RED, false));
+    let bytes = apng_from_streams(
+        width,
+        height,
+        false,
+        &[
+            (
+                TestFrame {
+                    rgba: Vec::new(),
+                    ..full
+                },
+                zlib_stored(&lines),
+            ),
+            (dot, dot_stream),
+        ],
+    );
+    let mut renderer = renderer(
+        scene(
+            width,
+            height,
+            "#000000",
+            "linear",
+            json!([
+                {"id": "a", "type": "apng", "file": "a.png", "x": 0, "y": 0, "opacity": 1}
+            ]),
+        ),
+        vec![("a.png", bytes)],
+    );
+    // Frames (33 MB) plus one composed canvas (133 MB); no second canvas is charged.
+    assert!(renderer.prepared_bytes() <= 256 * 1024 * 1024);
+    let frame = renderer.poster(RenderTarget::Fit {
+        width: 640,
+        height: 360,
+    });
+    assert_eq!((frame.width, frame.height), (640, 360));
+    let late = renderer.render(SceneTime::from_millis(150), RenderTarget::Native);
+    assert_eq!(pixel(&late, 0, 0), RED);
 }
 
 // ---------------------------------------------------------------- layer compositing

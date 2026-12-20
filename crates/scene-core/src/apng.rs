@@ -78,7 +78,68 @@ impl Apng {
     }
 }
 
+/// Memory that a prepared APNG holds, computed from the header and frame
+/// control records only, before any image data is decompressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApngFootprint {
+    /// Canvas width.
+    pub width: u32,
+    /// Canvas height.
+    pub height: u32,
+    /// Animation frame count.
+    pub frames: u32,
+    /// Decoded frames as straight RGBA8: the sum of frame rectangle areas × 4.
+    pub frame_bytes: u64,
+    /// One composed canvas: canvas area × 16 (premultiplied linear `f32` RGBA).
+    pub canvas_bytes: u64,
+    /// The largest PREVIOUS save area (× 16), or 0 when no frame after the
+    /// first disposes to PREVIOUS.
+    pub save_bytes: u64,
+    /// The decoder's transient full-canvas output buffer, freed after decoding.
+    pub decode_buffer_bytes: u64,
+}
+
+impl ApngFootprint {
+    /// One composition: a canvas and its save area.
+    pub fn composition_bytes(&self) -> u64 {
+        self.canvas_bytes.saturating_add(self.save_bytes)
+    }
+}
+
+/// Computes the [`ApngFootprint`] of APNG bytes from the chunk scan alone.
+pub fn footprint(bytes: &[u8]) -> Result<ApngFootprint, ScanError> {
+    let scan = png_scan::scan(bytes)?;
+    let Some((frames, _)) = scan.animation else {
+        return Err((Code::UnsupportedFormat, "apng.not_animated"));
+    };
+    png_scan::check_dimensions(scan.width, scan.height)?;
+    let pixel = std::mem::size_of::<Premul>() as u64;
+    let area = |width: u32, height: u32| u64::from(width) * u64::from(height);
+    let mut frame_bytes: u64 = 0;
+    let mut save_bytes: u64 = 0;
+    for (index, frame) in scan.frames.iter().enumerate() {
+        let rect = area(frame.width, frame.height);
+        frame_bytes = frame_bytes.saturating_add(rect.saturating_mul(4));
+        if frame.dispose_op == 2 && index != 0 {
+            save_bytes = save_bytes.max(rect.saturating_mul(pixel));
+        }
+    }
+    let canvas = area(scan.width, scan.height);
+    Ok(ApngFootprint {
+        width: scan.width,
+        height: scan.height,
+        frames,
+        frame_bytes,
+        canvas_bytes: canvas.saturating_mul(pixel),
+        save_bytes,
+        decode_buffer_bytes: canvas.saturating_mul(4),
+    })
+}
+
 /// Decodes an APNG that the asset checks accept for an `apng` layer.
+///
+/// This allocates every decoded frame. Callers that enforce a memory budget
+/// charge [`footprint`] first.
 pub fn decode_apng(bytes: &[u8]) -> Result<Apng, ScanError> {
     let info = asset::inspect(crate::manifest::LayerType::Apng, bytes)?;
     let scan = png_scan::scan(bytes)?;
@@ -273,6 +334,24 @@ impl ApngTimeline {
     }
 }
 
+fn is_consistent(apng: &Apng) -> bool {
+    let canvas_ok = apng.width > 0
+        && apng.height > 0
+        && png_scan::check_dimensions(apng.width, apng.height).is_ok();
+    canvas_ok
+        && !apng.frames.is_empty()
+        && apng.frames.iter().all(|frame| {
+            let area = u64::from(frame.width) * u64::from(frame.height);
+            frame.width > 0
+                && frame.height > 0
+                && u64::from(frame.x) + u64::from(frame.width) <= u64::from(apng.width)
+                && u64::from(frame.y) + u64::from(frame.height) <= u64::from(apng.height)
+                && frame.delay.0 > 0
+                && frame.delay.1 > 0
+                && frame.pixels.len() as u64 == area * 4
+        })
+}
+
 fn gcd(mut a: u64, mut b: u64) -> u64 {
     while b != 0 {
         (a, b) = (b, a % b);
@@ -302,6 +381,20 @@ impl Composition {
         };
         composition.draw(apng, 0);
         composition
+    }
+
+    /// Starts a new playthrough in place.
+    fn restart(&mut self, apng: &Apng) {
+        self.canvas.fill(Premul::TRANSPARENT);
+        self.draw(apng, 0);
+    }
+
+    /// Copies `other` into this composition, reusing its allocations.
+    fn restore(&mut self, other: &Composition) {
+        self.canvas.copy_from_slice(&other.canvas);
+        self.saved.clear();
+        self.saved.extend_from_slice(&other.saved);
+        self.frame = other.frame;
     }
 
     fn rect_rows(apng: &Apng, frame: &ApngFrame) -> impl Iterator<Item = std::ops::Range<usize>> {
@@ -363,8 +456,7 @@ impl Composition {
     /// frame a new playthrough starts from a transparent canvas.
     fn advance(&mut self, apng: &Apng) {
         if self.frame + 1 >= apng.frames.len() {
-            self.canvas.fill(Premul::TRANSPARENT);
-            self.draw(apng, 0);
+            self.restart(apng);
         } else {
             self.dispose(apng);
             self.draw(apng, self.frame + 1);
@@ -383,6 +475,11 @@ pub struct ReconstructionLimits {
     pub max_steps: u32,
     /// A checkpoint is kept every this many frames; 0 keeps none.
     pub checkpoint_interval: u32,
+    /// Whether a second composition may be kept to make progress toward a
+    /// frame that is over budget. Without it, `max_steps` is raised to the
+    /// frame count, so every frame is reachable from the loop start in one
+    /// presentation and no extra canvas is ever allocated.
+    pub partial_work: bool,
 }
 
 /// Plays one decoded APNG: presents the composed canvas for any scene time,
@@ -401,8 +498,18 @@ pub struct ApngPlayer {
 
 impl ApngPlayer {
     /// Prepares a player presenting frame 0. Composes one playthrough to fill
-    /// the checkpoints.
-    pub fn new(apng: Apng, limits: ReconstructionLimits) -> ApngPlayer {
+    /// the checkpoints. Returns `None` when `apng` is inconsistent: no frames,
+    /// an empty or out-of-canvas rectangle, a zero delay part, or pixel data
+    /// that does not match its rectangle. [`decode_apng`] never produces such
+    /// an `Apng`, but the type is public.
+    pub fn new(apng: Apng, mut limits: ReconstructionLimits) -> Option<ApngPlayer> {
+        if !is_consistent(&apng) {
+            return None;
+        }
+        if !limits.partial_work {
+            let frames = u32::try_from(apng.frames.len()).unwrap_or(u32::MAX);
+            limits.max_steps = limits.max_steps.max(frames);
+        }
         let delays: Vec<(u32, u32)> = apng.frames.iter().map(|frame| frame.delay).collect();
         let timeline = ApngTimeline::new(&delays, apng.plays);
         let presented = Composition::start(&apng);
@@ -417,7 +524,7 @@ impl ApngPlayer {
                 }
             }
         }
-        ApngPlayer {
+        Some(ApngPlayer {
             apng,
             timeline,
             limits,
@@ -425,12 +532,7 @@ impl ApngPlayer {
             work: None,
             checkpoints,
             degraded: false,
-        }
-    }
-
-    /// Bytes held for one composed canvas, including the PREVIOUS save area.
-    pub fn canvas_bytes(width: u32, height: u32) -> u64 {
-        u64::from(width) * u64::from(height) * std::mem::size_of::<Premul>() as u64
+        })
     }
 
     /// Bytes currently held by compositions and checkpoints, excluding the
@@ -505,29 +607,30 @@ impl ApngPlayer {
         }
         let (start, cost) = best;
         let budget = self.limits.max_steps.max(1) as usize;
-        let mut composition = match start {
-            Start::Presented => None,
-            Start::Work => self.work.take(),
-            Start::Checkpoint(index) => Some(self.checkpoints[index].clone()),
-            Start::Fresh => None,
-        };
         let fresh = matches!(start, Start::Fresh);
         if cost <= budget {
-            let target_composition = if matches!(start, Start::Presented) {
-                &mut self.presented
-            } else {
-                self.presented = match composition.take() {
-                    Some(composition) => composition,
-                    None => Composition::start(&self.apng),
-                };
-                &mut self.presented
-            };
-            while target_composition.frame != target {
-                target_composition.advance(&self.apng);
+            // Reuse the presented canvas: no second canvas is allocated.
+            match start {
+                Start::Presented => {}
+                Start::Work => {
+                    if let Some(work) = self.work.take() {
+                        self.presented = work;
+                    }
+                }
+                Start::Checkpoint(index) => self.presented.restore(&self.checkpoints[index]),
+                Start::Fresh => self.presented.restart(&self.apng),
+            }
+            while self.presented.frame != target {
+                self.presented.advance(&self.apng);
             }
             self.work = None;
             return true;
         }
+        let composition = match start {
+            Start::Work => self.work.take(),
+            Start::Checkpoint(index) => Some(self.checkpoints[index].clone()),
+            Start::Presented | Start::Fresh => None,
+        };
         // Over budget: advance a separate composition and keep presenting the last valid frame.
         let mut work = match composition {
             Some(composition) => composition,

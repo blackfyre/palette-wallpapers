@@ -408,3 +408,151 @@ pub fn rgba_png_with(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
         None,
     )
 }
+
+// ---------------------------------------------------------------- raw APNG assembly
+
+/// A zlib stream of stored (uncompressed) deflate blocks.
+pub fn zlib_stored(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = if data.is_empty() {
+        vec![&[]]
+    } else {
+        data.chunks(65_535).collect()
+    };
+    for (index, block) in blocks.iter().enumerate() {
+        out.push(u8::from(index + 1 == blocks.len()));
+        let length = u16::try_from(block.len()).unwrap();
+        out.extend_from_slice(&length.to_le_bytes());
+        out.extend_from_slice(&(!length).to_le_bytes());
+        out.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    out
+}
+
+/// Filter-type-0 scanlines of an RGBA8 image, Adam7-interlaced when asked.
+pub fn rgba_scanlines(width: u32, height: u32, rgba: &[u8], interlaced: bool) -> Vec<u8> {
+    let passes: &[(u32, u32, u32, u32)] = if interlaced {
+        &[
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ]
+    } else {
+        &[(0, 0, 1, 1)]
+    };
+    let mut out = Vec::new();
+    for &(x0, y0, dx, dy) in passes {
+        if x0 >= width || y0 >= height {
+            continue;
+        }
+        for y in (y0..height).step_by(dy as usize) {
+            out.push(0);
+            for x in (x0..width).step_by(dx as usize) {
+                let at = ((y * width + x) * 4) as usize;
+                out.extend_from_slice(&rgba[at..at + 4]);
+            }
+        }
+    }
+    out
+}
+
+fn fctl(sequence: u32, frame: &TestFrame) -> Vec<u8> {
+    let mut data = Vec::new();
+    for value in [sequence, frame.width, frame.height, frame.x, frame.y] {
+        data.extend_from_slice(&value.to_be_bytes());
+    }
+    data.extend_from_slice(&frame.delay.0.to_be_bytes());
+    data.extend_from_slice(&frame.delay.1.to_be_bytes());
+    let dispose = match frame.dispose {
+        png::DisposeOp::None => 0,
+        png::DisposeOp::Background => 1,
+        png::DisposeOp::Previous => 2,
+    };
+    let blend = match frame.blend {
+        png::BlendOp::Source => 0,
+        png::BlendOp::Over => 1,
+    };
+    data.extend_from_slice(&[dispose, blend]);
+    data
+}
+
+fn ihdr_rgba(width: u32, height: u32, interlaced: bool) -> Vec<u8> {
+    let mut data = Vec::new();
+    data.extend_from_slice(&width.to_be_bytes());
+    data.extend_from_slice(&height.to_be_bytes());
+    data.extend_from_slice(&[8, 6, 0, 0, u8::from(interlaced)]);
+    data
+}
+
+/// Assembles an RGBA8 APNG chunk by chunk, whose default image is frame 0,
+/// with each frame's image data given as an already compressed zlib stream.
+pub fn apng_from_streams(
+    width: u32,
+    height: u32,
+    interlaced: bool,
+    frames: &[(TestFrame, Vec<u8>)],
+) -> Vec<u8> {
+    let count = u32::try_from(frames.len()).unwrap();
+    let mut actl = count.to_be_bytes().to_vec();
+    actl.extend_from_slice(&0u32.to_be_bytes());
+    let mut parts = vec![
+        (*b"IHDR", ihdr_rgba(width, height, interlaced)),
+        (*b"acTL", actl),
+    ];
+    let mut sequence = 0;
+    for (index, (frame, stream)) in frames.iter().enumerate() {
+        parts.push((*b"fcTL", fctl(sequence, frame)));
+        sequence += 1;
+        if index == 0 {
+            parts.push((*b"IDAT", stream.clone()));
+        } else {
+            let mut data = sequence.to_be_bytes().to_vec();
+            data.extend_from_slice(stream);
+            parts.push((*b"fdAT", data));
+            sequence += 1;
+        }
+    }
+    parts.push((*b"IEND", Vec::new()));
+    assemble(&parts)
+}
+
+/// An RGBA8 APNG with stored zlib data, optionally Adam7-interlaced.
+pub fn raw_apng(width: u32, height: u32, interlaced: bool, frames: Vec<TestFrame>) -> Vec<u8> {
+    let streams: Vec<(TestFrame, Vec<u8>)> = frames
+        .into_iter()
+        .map(|frame| {
+            let lines = rgba_scanlines(frame.width, frame.height, &frame.rgba, interlaced);
+            let stream = zlib_stored(&lines);
+            (frame, stream)
+        })
+        .collect();
+    apng_from_streams(width, height, interlaced, &streams)
+}
+
+/// The zlib stream of a fully transparent RGBA8 image, compressed by the png encoder.
+pub fn transparent_stream(width: u32, height: u32) -> Vec<u8> {
+    let png = encode_png(
+        width,
+        height,
+        png::ColorType::Rgba,
+        png::BitDepth::Eight,
+        &vec![0; (width * height * 4) as usize],
+        None,
+        None,
+    );
+    chunks(&png)
+        .into_iter()
+        .filter(|(kind, _)| kind == b"IDAT")
+        .flat_map(|(_, data)| data)
+        .collect()
+}

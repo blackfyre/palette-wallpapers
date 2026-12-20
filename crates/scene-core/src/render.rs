@@ -75,11 +75,19 @@ pub const PREVIEW_BOX: (u32, u32) = (640, 360);
 pub struct RenderLimits {
     /// Prepared asset memory, including decoded layers, APNG frames, composed
     /// canvases and checkpoints. Default 256 MiB (handover §3.1).
+    ///
+    /// An APNG layer is charged from its header and frame controls before any
+    /// image data is decompressed: its decoded frames (4 bytes per frame
+    /// pixel), one composed canvas (16 bytes per canvas pixel, premultiplied
+    /// linear `f32`) and the largest PREVIOUS save area. The decoder's
+    /// transient output buffer must also fit. Checkpoints and a second, work
+    /// canvas are added only while they fit.
     pub memory_bytes: u64,
     /// Memory reserved for APNG checkpoints within `memory_bytes`. Default 64 MiB.
     pub checkpoint_bytes: u64,
     /// Most APNG frames composed for one render call. Default 64; raised to
-    /// the checkpoint interval so that a checkpoint always reaches its frames.
+    /// the checkpoint interval so that a checkpoint always reaches its frames,
+    /// and to the frame count when no work canvas fits the budget.
     pub max_compose_steps: u32,
 }
 
@@ -292,24 +300,47 @@ impl SceneRenderer {
                             }
                         }
                         LayerType::Apng => {
+                            // Charge from the header and frame controls before
+                            // decompressing anything (handover §3.1): frames, the
+                            // presented canvas and the PREVIOUS save area.
+                            let footprint = apng::footprint(bytes).map_err(fail)?;
+                            let held = footprint
+                                .frame_bytes
+                                .saturating_add(footprint.composition_bytes());
+                            charge(&mut used, index, held)?;
+                            // The decoder's output buffer exists only while decoding.
+                            if used.saturating_add(footprint.decode_buffer_bytes)
+                                > limits.memory_bytes
+                            {
+                                return Err(vec![file_diag(
+                                    index,
+                                    Code::ResourceLimit,
+                                    "render.memory",
+                                )]);
+                            }
                             let decoded = apng::decode_apng(bytes).map_err(fail)?;
-                            let canvas_bytes =
-                                ApngPlayer::canvas_bytes(decoded.width, decoded.height);
-                            // Frames, the presented canvas, a work canvas and their save areas.
-                            charge(&mut used, index, decoded.frame_bytes() + canvas_bytes * 4)?;
-                            let per_checkpoint = canvas_bytes * 2;
-                            let available = limits
-                                .checkpoint_bytes
-                                .min(limits.memory_bytes.saturating_sub(used));
-                            let count = available / per_checkpoint.max(1);
-                            let frames = decoded.frames.len() as u64;
+                            if decoded.frame_bytes() != footprint.frame_bytes {
+                                return Err(fail(asset::PNG_DATA));
+                            }
+                            let per_composition = footprint.composition_bytes().max(1);
+                            let remaining = |used: u64| limits.memory_bytes.saturating_sub(used);
+                            // Checkpoints within the checkpoint budget.
+                            let count =
+                                limits.checkpoint_bytes.min(remaining(used)) / per_composition;
+                            let frames = u64::from(footprint.frames);
                             let interval = if count == 0 || frames <= 1 {
                                 0
                             } else {
                                 (frames - 1).div_ceil(count).max(1)
                             };
                             if let Some(checkpoints) = (frames - 1).checked_div(interval) {
-                                charge(&mut used, index, checkpoints * per_checkpoint)?;
+                                charge(&mut used, index, checkpoints * per_composition)?;
+                            }
+                            // A work composition only when it fits; otherwise every
+                            // frame is reached within one presentation instead.
+                            let partial_work = remaining(used) >= per_composition;
+                            if partial_work {
+                                charge(&mut used, index, per_composition)?;
                             }
                             let interval = u32::try_from(interval).unwrap_or(u32::MAX);
                             let player = ApngPlayer::new(
@@ -317,8 +348,10 @@ impl SceneRenderer {
                                 ReconstructionLimits {
                                     max_steps: limits.max_compose_steps.max(interval),
                                     checkpoint_interval: interval,
+                                    partial_work,
                                 },
-                            );
+                            )
+                            .ok_or_else(|| fail(asset::PNG_DATA))?;
                             PreparedLayer {
                                 x: 0,
                                 y: 0,

@@ -20,9 +20,9 @@ The script is deterministic: with the same zlib it reproduces the committed file
 
 ## Golden checkpoints
 
-Each `expected/<package>/checkpoints.json` lists render checkpoints for the CPU reference renderer in `scene-core`. A checkpoint has a scene time in milliseconds, a target (`native` for the canvas at 1:1, `preview` for the 640 × 360 preview fit box) and either a golden PNG with a per-channel tolerance or `equals`, the name of an earlier checkpoint whose render must be identical. The checkpoints cover the t=0 poster, a smooth step, a full cycle wrap, an APNG loop wrap, transparency, a finite APNG end with the palette still cycling, and preview scaling.
+Each `expected/<package>/checkpoints.json` lists render checkpoints for the CPU reference renderer in `scene-core`. A checkpoint has a scene time in milliseconds, a target (`native` for the canvas at 1:1, `preview` for the 640 × 360 preview fit box) and one of three expectations: a golden PNG with a per-channel tolerance, `equals` (an earlier checkpoint whose render must be identical), or `differs_from` (an earlier checkpoint whose render must differ). The checkpoints cover the t=0 poster, a smooth step, a full cycle wrap, an APNG loop wrap, transparency, a finite APNG end with the palette still cycling, and preview scaling.
 
-`cargo test -p scene-core --test starter_scenes` runs them in CI. After an intended rendering change, regenerate the PNGs and review the image diff:
+`cargo test -p scene-core --test starter_scenes` runs them in CI. The golden PNGs are renders of the CPU reference renderer itself, so they detect regressions; correctness against independently derived values is checked by the timeline and composition tests in `crates/scene-core/tests`. After an intended rendering change, regenerate the PNGs and review the image diff:
 
 ```sh
 PALETTE_BLESS_GOLDENS=1 cargo test -p scene-core --test starter_scenes
