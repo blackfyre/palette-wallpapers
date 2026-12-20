@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "title": "Palette water",
+  "author": "Palette Wallpapers contributors",
+  "license": "MIT",
+  "canvas": {
+    "width": 64,
+    "height": 32,
+    "background": "#0A0E28",
+    "sampling": "nearest"
+  },
+  "layers": [
+    {
+      "id": "water",
+      "type": "indexed",
+      "file": "water.png",
+      "x": 0,
+      "y": 0,
+      "opacity": 1,
+      "cycles": [
+        {
+          "first": 16,
+          "last": 23,
+          "step_ms": 150,
+          "direction": "forward",
+          "interpolation": "smooth"
+        },
+        {
+          "first": 24,
+          "last": 31,
+          "step_ms": 90,
+          "direction": "reverse",
+          "interpolation": "step"
+        }
+      ]
+    }
+  ]
+}

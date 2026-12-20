@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "title": "Harbour at night",
+  "author": "Example artist",
+  "canvas": {
+    "width": 640,
+    "height": 360,
+    "background": "#111629",
+    "sampling": "nearest"
+  },
+  "layers": [
+    {
+      "id": "harbour",
+      "type": "indexed",
+      "file": "harbour.png",
+      "x": 0,
+      "y": 0,
+      "opacity": 1.0,
+      "cycles": [
+        {
+          "first": 32,
+          "last": 39,
+          "step_ms": 125,
+          "direction": "forward",
+          "interpolation": "step"
+        },
+        {
+          "first": 48,
+          "last": 55,
+          "step_ms": 400,
+          "direction": "reverse",
+          "interpolation": "smooth"
+        }
+      ]
+    },
+    {
+      "id": "ferry",
+      "type": "apng",
+      "file": "ferry.apng",
+      "x": 110,
+      "y": 200,
+      "opacity": 1.0
+    },
+    {
+      "id": "foreground",
+      "type": "image",
+      "file": "foreground.png",
+      "x": 0,
+      "y": 0,
+      "opacity": 0.85
+    }
+  ]
+}

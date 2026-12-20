@@ -1,0 +1,22 @@
+[package]
+name = "scene-validator"
+version = "0.0.0"
+description = "Local command that validates a scene folder against scene format v1."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "scene-validate"
+path = "src/main.rs"
+
+[dependencies]
+scene-core = { path = "../scene-core" }
+
+[dev-dependencies]
+serde_json = "1.0.157"

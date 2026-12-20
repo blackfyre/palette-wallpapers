@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Palette Wallpapers scene v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "canvas": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "background": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "minLength": 7,
+          "maxLength": 7
+        },
+        "sampling": {
+          "enum": [
+            "nearest",
+            "linear"
+          ]
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "background",
+        "sampling"
+      ]
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/layer"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "title",
+    "canvas",
+    "layers"
+  ],
+  "$defs": {
+    "cycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "first": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "last": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "step_ms": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 60000
+        },
+        "direction": {
+          "enum": [
+            "forward",
+            "reverse"
+          ]
+        },
+        "interpolation": {
+          "enum": [
+            "step",
+            "smooth"
+          ]
+        }
+      },
+      "required": [
+        "first",
+        "last",
+        "step_ms",
+        "direction",
+        "interpolation"
+      ]
+    },
+    "layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "not": { "pattern": "[^A-Za-z0-9_-]" }
+        },
+        "type": {
+          "enum": [
+            "image",
+            "indexed",
+            "apng"
+          ]
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "x": {
+          "type": "integer",
+          "minimum": -8192,
+          "maximum": 8192
+        },
+        "y": {
+          "type": "integer",
+          "minimum": -8192,
+          "maximum": 8192
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cycles": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/cycle"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "file",
+        "x",
+        "y",
+        "opacity"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "indexed"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "cycles"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "cycles"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

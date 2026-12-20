@@ -38,6 +38,13 @@ jobs:
         run: cargo test --locked --workspace
       - name: cargo build --release
         run: cargo build --locked --release --workspace
+      - name: scene-core has no Wayland, GUI or D-Bus dependency (handover §4.1)
+        run: |
+          if cargo tree --locked -p scene-core -e normal,build --prefix none \
+              | grep -Ei 'wayland|smithay|cosmic|iced|winit|wgpu|gtk|zbus|dbus'; then
+            echo "::error::scene-core depends on a Wayland, GUI or D-Bus crate"
+            exit 1
+          fi
 
   supply-chain:
     name: Vulnerability, licence, ban and source checks
