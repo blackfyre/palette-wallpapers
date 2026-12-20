@@ -1,0 +1,65 @@
+# Supply-chain policy for the locked dependency graph (handover §5; ADR 0044, ADR 0061).
+# Run locally with `cargo deny --locked check`.
+# Keep this file free of exceptions for telemetry, crash-reporting or network-listener
+# crates: they are prohibited (docs/dependency-inventory.md).
+
+[graph]
+all-features = true
+
+[advisories]
+# Every advisory fails the check unless listed in `ignore` with an owner, a reason
+# and an expiry date of at most 90 days (ADR 0061, item 3).
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# The project is MIT. MPL-2.0 is admitted for third-party crates, and because files
+# derived from cosmic-bg keep MPL-2.0 per file (establish-rust-workspace design,
+# Licence decision). Workspace packages must declare exactly MIT; CI enforces that
+# with scripts/check-workspace-policy.py, which this allow-list cannot express.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "MPL-2.0",
+]
+confidence-threshold = 0.93
+exceptions = []
+unused-allowed-license = "allow"
+# Workspace crates are checked too.
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# Prohibited categories (handover §5): telemetry, third-party crash reporting or
+# error tracking, and network listeners. Named here so that a transitive arrival
+# also fails the check.
+deny = [
+    { name = "sentry", reason = "crash reporting and error tracking are prohibited (handover §5)" },
+    { name = "sentry-core", reason = "crash reporting and error tracking are prohibited (handover §5)" },
+    { name = "bugsnag", reason = "crash reporting and error tracking are prohibited (handover §5)" },
+    { name = "opentelemetry", reason = "telemetry is prohibited (handover §5)" },
+    { name = "opentelemetry-otlp", reason = "telemetry is prohibited (handover §5)" },
+    { name = "tracing-opentelemetry", reason = "telemetry is prohibited (handover §5)" },
+    { name = "posthog-rs", reason = "telemetry is prohibited (handover §5)" },
+    { name = "hyper", reason = "the product opens no network listener and makes no automatic network traffic (handover §5)" },
+    { name = "axum", reason = "the product opens no network listener (handover §5)" },
+    { name = "actix-web", reason = "the product opens no network listener (handover §5)" },
+    { name = "warp", reason = "the product opens no network listener (handover §5)" },
+    { name = "tiny_http", reason = "the product opens no network listener (handover §5)" },
+    { name = "reqwest", reason = "the product makes no automatic network traffic (handover §5)" },
+    { name = "ureq", reason = "the product makes no automatic network traffic (handover §5)" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

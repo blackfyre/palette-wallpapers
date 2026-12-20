@@ -13,7 +13,7 @@ The project is free and open source software under the MIT licence (`LICENSE`).
 
 ## Status
 
-Empty repository. Nothing is implemented, and no gate has been run.
+The Cargo workspace, toolchain pin and CI checks exist (OpenSpec change `establish-rust-workspace`). No product behaviour is implemented, and no product gate has been run.
 
 Build order from the handover (§7):
 
@@ -37,7 +37,12 @@ The preview and scene core can proceed independently of G1, but cannot satisfy i
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --workspace
+cargo build --locked --release --workspace
+cargo deny --locked check   # vulnerability, licence, ban and source checks (deny.toml)
+python3 scripts/check-workspace-policy.py   # every member inherits workspace lints and is MIT
 ```
+
+CI (`.github/workflows/ci.yml`) runs all of these. The toolchain comes from `rust-toolchain.toml`; an exported `RUSTUP_TOOLCHAIN` overrides it, so unset that variable. Record every direct dependency in `docs/dependency-inventory.md`.
 
 ## Constraints
 
