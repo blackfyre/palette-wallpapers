@@ -1,0 +1,15 @@
+{
+  "scene": "lagoon-light",
+  "checkpoints": [
+    {"name": "poster", "t_ms": 0, "target": "native", "file": "poster.png", "tolerance": 0,
+     "note": "t=0 poster: original palette, canvas 1:1, nearest sampling"},
+    {"name": "mid-step", "t_ms": 55, "target": "native", "file": "t0000055.png", "tolerance": 1,
+     "note": "half a smooth water step (f = 0.5); the step cycle has not moved"},
+    {"name": "glitter-step", "t_ms": 900, "target": "native", "file": "t0000900.png", "tolerance": 1,
+     "note": "water at k = 8, f = 2/11; glitter at k = 5"},
+    {"name": "cycle-wrap", "t_ms": 15840, "target": "native", "equals": "poster",
+     "note": "15,840 ms is a whole number of periods of both cycles (16 × 110 ms and 8 × 180 ms), so the frame equals the poster"},
+    {"name": "preview-poster", "t_ms": 0, "target": "preview", "file": "preview-poster.png", "tolerance": 0,
+     "note": "t=0 in the 640 × 360 preview fit box: scale 2, nearest sampling"}
+  ]
+}

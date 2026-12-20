@@ -82,6 +82,16 @@ fn valid_folder_exits_zero() {
 }
 
 #[test]
+fn starter_packages_exit_zero() {
+    let starter = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/starter");
+    for name in ["lagoon-light", "drifting-lantern", "harbour-dusk"] {
+        let output = run_on(&starter.join(name));
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert!(output.stderr.is_empty(), "{name}");
+    }
+}
+
+#[test]
 fn cycle_beyond_palette_exits_nonzero_with_code_and_path() {
     let dir = TempDir::example_copy("palette-range");
     // The example palette has 32 entries (0-31).

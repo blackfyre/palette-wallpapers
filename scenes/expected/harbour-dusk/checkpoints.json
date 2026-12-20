@@ -1,0 +1,19 @@
+{
+  "scene": "harbour-dusk",
+  "checkpoints": [
+    {"name": "poster", "t_ms": 0, "target": "native", "file": "poster.png", "tolerance": 0,
+     "note": "t=0 poster: sky, clipped hills, original water palette and boat frame 0 at opacity 0.85"},
+    {"name": "lamp-flash", "t_ms": 1300, "target": "native", "file": "t0001300.png", "tolerance": 1,
+     "note": "boat frame 5 (lamp flash, OVER blend); water mid smooth step"},
+    {"name": "after-flash", "t_ms": 1500, "target": "native", "file": "t0001500.png", "tolerance": 1,
+     "note": "boat frame 6 after PREVIOUS disposal of frame 5; both palette cycles at a whole period"},
+    {"name": "finite-end", "t_ms": 4000, "target": "native", "file": "t0004000.png", "tolerance": 1,
+     "note": "the second and last playthrough has ended: the boat holds frame 7 and the palette keeps cycling"},
+    {"name": "palette-moves", "t_ms": 4600, "target": "native", "differs_from": "finite-end",
+     "note": "600 ms after the end is not a whole palette period: the water must differ from finite-end, which fails if the palette froze when the APNG ended"},
+    {"name": "palette-period", "t_ms": 5500, "target": "native", "equals": "finite-end",
+     "note": "1,500 ms after the end both cycles have completed a whole period and the boat is still held, so the frame is identical; this alone cannot detect a frozen palette, palette-moves does"},
+    {"name": "preview-poster", "t_ms": 0, "target": "preview", "file": "preview-poster.png", "tolerance": 1,
+     "note": "t=0 in the 640 × 360 preview fit box: scale 2, linear sampling"}
+  ]
+}

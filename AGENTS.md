@@ -13,7 +13,7 @@ The project is free and open source software under the MIT licence (`LICENSE`).
 
 ## Status
 
-The Cargo workspace, toolchain pin and CI checks exist (OpenSpec change `establish-rust-workspace`). The scene manifest and asset validation, the shipped schema (`schema/scene-v1.schema.json`) and the `scene-validate` command exist (OpenSpec change `add-scene-manifest-validation`, gates G2 and G11 in part). No rendering, service, IPC or UI is implemented, and G1 has not been run.
+The Cargo workspace, toolchain pin and CI checks exist (OpenSpec change `establish-rust-workspace`). The scene manifest and asset validation, the shipped schema (`schema/scene-v1.schema.json`) and the `scene-validate` command exist (OpenSpec change `add-scene-manifest-validation`, gates G2 and G11 in part). Scene time, palette and APNG evaluation, composition rules, the CPU reference renderer (`scene_core::render`) and three starter scene packages with golden checkpoints (`scenes/`) exist (OpenSpec change `add-scene-core-reference`, gates G3, G4 and G11 in part). No GPU rendering, service, IPC or UI is implemented, and G1 has not been run.
 
 Build order from the handover (§7):
 

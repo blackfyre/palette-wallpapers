@@ -1,0 +1,15 @@
+{
+  "scene": "drifting-lantern",
+  "checkpoints": [
+    {"name": "poster", "t_ms": 0, "target": "native", "file": "poster.png", "tolerance": 0,
+     "note": "t=0 poster: APNG frame 0 over the opaque background"},
+    {"name": "transparency", "t_ms": 1000, "target": "native", "file": "t0001000.png", "tolerance": 0,
+     "note": "frame 12: the translucent glow composites over the background, which shows everywhere else"},
+    {"name": "late-frame", "t_ms": 1950, "target": "native", "file": "t0001950.png", "tolerance": 0,
+     "note": "frame 23, the last frame of the playthrough"},
+    {"name": "loop-wrap", "t_ms": 2000, "target": "native", "equals": "poster",
+     "note": "24 frames of 1/12 s last exactly 2 s; the second playthrough restarts from a transparent canvas"},
+    {"name": "preview-transparency", "t_ms": 1000, "target": "preview", "file": "preview-t0001000.png", "tolerance": 1,
+     "note": "frame 12 in the 640 × 360 preview fit box: scale 2, linear sampling of composed colours"}
+  ]
+}

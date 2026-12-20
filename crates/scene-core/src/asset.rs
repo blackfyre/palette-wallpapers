@@ -212,7 +212,7 @@ fn check_apng_structure(scan: &PngScan, frames: u32) -> Result<(), ScanError> {
     Ok(())
 }
 
-fn png_decoder(bytes: &[u8]) -> png::Decoder<Cursor<&[u8]>> {
+pub(crate) fn png_decoder(bytes: &[u8]) -> png::Decoder<Cursor<&[u8]>> {
     let mut decoder = png::Decoder::new_with_limits(
         Cursor::new(bytes),
         png::Limits {
@@ -225,7 +225,7 @@ fn png_decoder(bytes: &[u8]) -> png::Decoder<Cursor<&[u8]>> {
     decoder
 }
 
-const PNG_DATA: ScanError = (Code::UnsupportedFormat, "png.malformed");
+pub(crate) const PNG_DATA: ScanError = (Code::UnsupportedFormat, "png.malformed");
 
 /// Decodes every frame of a PNG or APNG to verify the image data.
 fn verify_png_data(bytes: &[u8]) -> Result<(), ScanError> {
@@ -323,6 +323,49 @@ fn decode_indexed_scanned(bytes: &[u8], scan: &PngScan) -> Result<IndexedImage, 
     })
 }
 
+/// Expands decoded 8-bit rows (after `png::Transformations::EXPAND`) to
+/// straight RGBA. `stride` is the distance between rows in `buffer`.
+pub(crate) fn expand_rows_to_rgba(
+    buffer: &[u8],
+    output: &png::OutputInfo,
+    stride: usize,
+) -> Result<Vec<u8>, ScanError> {
+    if output.bit_depth != png::BitDepth::Eight {
+        return Err((Code::UnsupportedFormat, "asset.sample_depth"));
+    }
+    let channels = match output.color_type {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        png::ColorType::Indexed => return Err(PNG_DATA),
+    };
+    let width = usize::try_from(output.width).map_err(|_| PNG_DATA)?;
+    let height = usize::try_from(output.height).map_err(|_| PNG_DATA)?;
+    if stride < width * channels
+        || buffer.len() < stride * height.saturating_sub(1) + width * channels
+    {
+        return Err(PNG_DATA);
+    }
+    let mut pixels = Vec::new();
+    pixels
+        .try_reserve_exact(width * height * 4)
+        .map_err(|_| (Code::ResourceLimit, "asset.dimensions"))?;
+    for row in 0..height {
+        let start = row * stride;
+        for sample in buffer[start..start + width * channels].chunks_exact(channels) {
+            let rgba = match channels {
+                1 => [sample[0], sample[0], sample[0], 255],
+                2 => [sample[0], sample[0], sample[0], sample[1]],
+                3 => [sample[0], sample[1], sample[2], 255],
+                _ => [sample[0], sample[1], sample[2], sample[3]],
+            };
+            pixels.extend_from_slice(&rgba);
+        }
+    }
+    Ok(pixels)
+}
+
 /// A decoded RGBA image, 8 bits per sample, not premultiplied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RgbaImage {
@@ -353,30 +396,7 @@ fn decode_png_rgba(bytes: &[u8]) -> Result<RgbaImage, ScanError> {
     if output.bit_depth != png::BitDepth::Eight {
         return Err((Code::UnsupportedFormat, "asset.sample_depth"));
     }
-    let channels = match output.color_type {
-        png::ColorType::Grayscale => 1,
-        png::ColorType::GrayscaleAlpha => 2,
-        png::ColorType::Rgb => 3,
-        png::ColorType::Rgba => 4,
-        png::ColorType::Indexed => return Err(PNG_DATA),
-    };
-    let width = usize::try_from(output.width).map_err(|_| PNG_DATA)?;
-    let mut pixels =
-        Vec::with_capacity(width * usize::try_from(output.height).map_err(|_| PNG_DATA)? * 4);
-    for row in buffer
-        .chunks_exact(output.line_size)
-        .take(output.height as usize)
-    {
-        for sample in row.chunks_exact(channels).take(width) {
-            let rgba = match channels {
-                1 => [sample[0], sample[0], sample[0], 255],
-                2 => [sample[0], sample[0], sample[0], sample[1]],
-                3 => [sample[0], sample[1], sample[2], 255],
-                _ => [sample[0], sample[1], sample[2], sample[3]],
-            };
-            pixels.extend_from_slice(&rgba);
-        }
-    }
+    let pixels = expand_rows_to_rgba(&buffer, &output, output.line_size)?;
     Ok(RgbaImage {
         width: output.width,
         height: output.height,
