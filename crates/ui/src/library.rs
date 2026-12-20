@@ -637,11 +637,16 @@ impl Library {
             .and_then(|s| targets::presented_profile(s, self.target()));
         let scaling = self.draft.scaling().or(profile.map(|p| p.scaling));
         let mode = self.draft.mode().or(profile.map(|p| p.playback.mode));
-        let can_apply = self.draft.can_apply(
-            entry.availability,
-            self.connected(),
-            self.pending.is_pending(self.target()),
+        let blocked = Draft::blocked_by_desktop(
+            entry,
+            self.status().is_some_and(|s| s.capabilities.gpu_animation),
         );
+        let can_apply = !blocked
+            && self.draft.can_apply(
+                entry.availability,
+                self.connected(),
+                self.pending.is_pending(self.target()),
+            );
 
         let mut col = column![
             preview,
@@ -668,8 +673,10 @@ impl Library {
                     ),
                 ]
                 .align_y(Alignment::Center),
-            )
-            .push(
+            );
+        // A still has nothing to play, so its playback mode is not offered.
+        if preview::has_animation(entry) {
+            col = col.push(
                 row![
                     text::body("Playback").width(Length::Fill),
                     widget::dropdown(
@@ -680,9 +687,15 @@ impl Library {
                 ]
                 .align_y(Alignment::Center),
             );
+        }
         if self.draft.is_dirty() {
             col = col.push(text::caption(
                 "Edited settings are applied together with the wallpaper.",
+            ));
+        }
+        if blocked {
+            col = col.push(text::caption(
+                "Animated wallpapers cannot play on the desktop yet, so this one cannot be applied.",
             ));
         }
         col = col

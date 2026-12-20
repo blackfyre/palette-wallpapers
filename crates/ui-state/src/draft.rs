@@ -6,6 +6,7 @@
 //! change only after the user confirms. A second Apply while one is in flight is refused.
 
 use ipc_contract::ids::WallpaperId;
+use ipc_contract::responses::Wallpaper;
 use ipc_contract::values::{Availability, PlaybackMode, ProfilePatch, Scaling, Target};
 
 /// One Apply call.
@@ -137,6 +138,13 @@ impl Draft {
         availability == Availability::Available && connected && !pending && !self.submitting
     }
 
+    /// Whether Apply of `entry` is blocked because the desktop cannot play animated
+    /// wallpapers yet (`gpu_animation` false, G1 not passed). Stills are applied natively.
+    #[must_use]
+    pub fn blocked_by_desktop(entry: &Wallpaper, gpu_animation: bool) -> bool {
+        !gpu_animation && crate::preview::has_animation(entry)
+    }
+
     /// Starts an Apply of `wallpaper`. Returns `None` while one is in flight (double
     /// submission guard).
     pub fn submit(&mut self, wallpaper: WallpaperId) -> Option<ApplyCall> {
@@ -181,6 +189,16 @@ mod tests {
         assert!(!d.can_apply(Availability::Available, true, true));
         d.submit(wid(HARBOUR));
         assert!(!d.can_apply(Availability::Available, true, false));
+    }
+
+    #[test]
+    fn animated_entries_are_blocked_only_while_desktop_animation_is_unavailable() {
+        let animated = crate::fixtures::wallpaper(HARBOUR, "Harbour");
+        let mut still = crate::fixtures::wallpaper(HARBOUR, "Still");
+        still.asset_types = vec![ipc_contract::values::AssetType::Image];
+        assert!(Draft::blocked_by_desktop(&animated, false));
+        assert!(!Draft::blocked_by_desktop(&animated, true));
+        assert!(!Draft::blocked_by_desktop(&still, false));
     }
 
     #[test]

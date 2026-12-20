@@ -228,7 +228,7 @@ impl Applet {
         let spacing = cosmic::theme::spacing();
         let target = self.selection.target();
         let v: PopupView = popup::build(&self.snapshot, target, &self.pending, |id| {
-            self.library.title(id)
+            self.library.get(id)
         });
         let target_name = targets::target_label(self.snapshot.status(), target);
 
