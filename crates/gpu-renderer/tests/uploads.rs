@@ -8,7 +8,7 @@ mod common;
 use gpu_renderer::{GpuScene, UploadPlan};
 use scene_core::{RenderTarget, SceneTime};
 
-use common::{gpu, starter, still_scene};
+use common::{gpu, ledger, owner, starter, still_scene};
 
 /// Ticks at 30 FPS for `seconds`.
 fn ticks(seconds: u64) -> impl Iterator<Item = SceneTime> {
@@ -70,7 +70,7 @@ fn a_still_scene_plans_no_uploads_after_preparation() {
 #[test]
 fn still_scene_for_60_seconds_uploads_each_texture_once() {
     let Some(context) = gpu() else { return };
-    let mut scene = GpuScene::prepare(context, still_scene()).unwrap();
+    let mut scene = GpuScene::prepare(context, still_scene(), &ledger(), owner()).unwrap();
     for t in ticks(60) {
         scene.render(t, RenderTarget::Native).unwrap();
     }
@@ -83,7 +83,8 @@ fn still_scene_for_60_seconds_uploads_each_texture_once() {
 #[test]
 fn palette_only_ticks_upload_no_image_data_on_the_gpu() {
     let Some(context) = gpu() else { return };
-    let mut scene = GpuScene::prepare(context, starter("lagoon-light")).unwrap();
+    let mut scene =
+        GpuScene::prepare(context, starter("lagoon-light"), &ledger(), owner()).unwrap();
     for t in ticks(5) {
         scene.render(t, RenderTarget::Native).unwrap();
     }

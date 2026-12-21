@@ -13,9 +13,9 @@
 
 ## 3. Budgets and failure handling (G6)
 
-- [ ] 3.1 Implement the allocation ledger with the 256 MiB per-scene, 512 MiB aggregate and separate 512 MiB render-target budgets as configuration constants, and verify `ResourceLimit` before assignment change with an oversized fixture
-- [ ] 3.2 Implement replace-after-preparation and device-loss handling with one bounded recovery, and verify tests using injected device loss
-- [ ] 3.3 Implement the presentation-state model per output, and verify state-transition tests including post-commit presentation failure
+- [x] 3.1 Implement the allocation ledger with the 256 MiB per-scene, 512 MiB aggregate and separate 512 MiB render-target budgets as configuration constants, and verify `ResourceLimit` before assignment change with an oversized fixture
+- [x] 3.2 Implement replace-after-preparation and device-loss handling with one bounded recovery, and verify tests using injected device loss
+- [x] 3.3 Implement the presentation-state model per output, and verify state-transition tests including post-commit presentation failure
 
 ## 4. Scheduling (G6)
 

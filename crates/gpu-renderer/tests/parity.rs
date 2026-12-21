@@ -17,7 +17,7 @@ use scene_core::{
 };
 use serde_json::Value;
 
-use common::{PACKAGES, decode_golden, gpu, max_difference, repository, starter};
+use common::{PACKAGES, decode_golden, gpu, ledger, max_difference, owner, repository, starter};
 
 fn target(name: &str) -> RenderTarget {
     match name {
@@ -38,7 +38,8 @@ fn starter_checkpoints_match_their_goldens_on_the_gpu() {
         let expected = repository().join("scenes/expected").join(name);
         let list: Value =
             serde_json::from_slice(&fs::read(expected.join("checkpoints.json")).unwrap()).unwrap();
-        let mut scene = GpuScene::prepare(context.clone(), starter(name)).unwrap();
+        let mut scene =
+            GpuScene::prepare(context.clone(), starter(name), &ledger(), owner()).unwrap();
         let mut renders: BTreeMap<String, Frame> = BTreeMap::new();
         for checkpoint in list["checkpoints"].as_array().unwrap() {
             let label = checkpoint["name"].as_str().unwrap().to_owned();
@@ -82,7 +83,8 @@ fn compare(
     t: SceneTime,
     target: RenderTarget,
 ) -> u8 {
-    let mut gpu_scene = GpuScene::prepare(context.clone(), starter(name)).unwrap();
+    let mut gpu_scene =
+        GpuScene::prepare(context.clone(), starter(name), &ledger(), owner()).unwrap();
     let gpu = gpu_scene.render_frame(t, target).unwrap();
     let cpu = starter(name).render(t, target);
     max_difference(&gpu, &cpu)
@@ -130,7 +132,8 @@ fn odd_margins_use_the_background() {
         output,
         mode: ScalingMode::Fit,
     };
-    let mut scene = GpuScene::prepare(context.clone(), starter("lagoon-light")).unwrap();
+    let mut scene =
+        GpuScene::prepare(context.clone(), starter("lagoon-light"), &ledger(), owner()).unwrap();
     let frame = scene.render_frame(SceneTime::ZERO, target).unwrap();
     let pixel = |x: u32, y: u32| {
         let i = ((y * frame.width + x) * 4) as usize;
@@ -167,7 +170,8 @@ fn rotated_output_at_scale_one_and_a_half_matches_its_geometry_fixture() {
         output,
         mode: ScalingMode::Fit,
     };
-    let mut scene = GpuScene::prepare(context.clone(), starter("harbour-dusk")).unwrap();
+    let mut scene =
+        GpuScene::prepare(context.clone(), starter("harbour-dusk"), &ledger(), owner()).unwrap();
     // Scale 1440 / 320 = 4.5: the destination is 1440 × 810, centred vertically.
     assert_eq!(
         scene.renderer().placement(target).dest,
@@ -225,7 +229,7 @@ fn sixteen_layers_of_every_kind_composite_in_one_pass() {
         )
         .unwrap()
     };
-    let mut scene = GpuScene::prepare(context.clone(), load()).unwrap();
+    let mut scene = GpuScene::prepare(context.clone(), load(), &ledger(), owner()).unwrap();
     let mut cpu = load();
     for t in [0, 1_300, 4_600] {
         let t = SceneTime::from_millis(t);
