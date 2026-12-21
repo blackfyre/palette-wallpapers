@@ -2,7 +2,7 @@
 
 This plan covers every requirement in `openspec/changes/prove-cosmic-platform-feasibility/specs/platform-integration/spec.md`. Each section gives the steps, the evidence to capture and the pass and fail criteria. G1 passes only when every section passes, including every step marked [deferred: second display]. Handover §6.1 states that source inspection, the preview window or one apparently good login cannot satisfy G1.
 
-Inputs: `docs/g1/compatibility-matrix.md` (version set), `docs/g1/ownership-candidates.md` (candidates and source findings) `docs/g1/phase1-report.md` (results of the agent-run steps) and `docs/g1/s1-s2-report.md` (results of sessions S1 and S2). Steps marked [descoped 2026-12-21] no longer run (see [Scope decision of 2026-12-21](#scope-decision-of-2026-12-21)). The boss runs the steps marked [boss runs] from `docs/g1/boss-checklist.md`.
+Inputs: `docs/g1/compatibility-matrix.md` (version set), `docs/g1/ownership-candidates.md` (candidates and source findings) `docs/g1/phase1-report.md` (results of the agent-run steps) `docs/g1/s1-s2-report.md` (results of sessions S1 and S2) and `docs/g1/s4-report.md` (results of session S4). Steps marked [descoped 2026-12-21] no longer run (see [Scope decision of 2026-12-21](#scope-decision-of-2026-12-21)). The boss runs the steps marked [boss runs] from `docs/g1/boss-checklist.md`.
 
 ## Markers
 
@@ -109,7 +109,7 @@ The second-display steps in section D still repeat descoped single-display steps
 | 4 | A.2 | [boss runs] | Session S1 | Done 2026-12-20 |
 | 5 | R6.8, R6.1 visual check, R5.1 | [boss runs] | Session S2 | Done 2026-12-20 |
 | 6 | R1, R2.2, R3, R4.2 to R4.4, R5.2 to R5.5, R7 for candidate 1 | [boss runs] [permission P2, P3, P6, P8] | Session S3 | Partly run, then removed 2026-12-21 (boss): R7.1, R1.2 (5 logins), R7.3 |
-| 7 | R1.1, R1.7 (`device-lost` only), R2.2, R3.1 to R3.5, R4.3 (log only), R5.2 to R5.5, R7.1 to R7.3 for candidate 2 | [boss runs] [permission P2, P4, P8] | Session S4 | Open |
+| 7 | R1.1, R1.7 (`device-lost` only), R2.2, R3.1 to R3.5, R4.3 (log only), R5.2 to R5.5, R7.1 to R7.3 for candidate 2 | [boss runs] [permission P2, P4, P8] | Session S4 | Run 2026-12-21. Results in `docs/g1/s4-report.md`. R3.5 and the stock-key part of R7.3 await one answer from the boss. |
 | 8 | All steps marked [deferred: second display] | [deferred: second display] [boss runs] | Session S5 | Deferred |
 | 9 | R8, R9 | [agent] | Decision record | Open |
 
