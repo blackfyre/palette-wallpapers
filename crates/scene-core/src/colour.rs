@@ -20,6 +20,20 @@ pub fn linear_to_srgb(value: f32) -> u8 {
     u8::try_from(code).unwrap_or(u8::MAX)
 }
 
+/// The constant decode table behind [`srgb_to_linear`]: the linear-light value
+/// of each 8-bit sRGB code. A GPU backend uploads it to convert exactly as the
+/// reference renderer does.
+pub fn srgb_decode_table() -> &'static [f32; 256] {
+    &DECODE
+}
+
+/// The constant threshold table behind [`linear_to_srgb`]: the code of a value
+/// is the number of thresholds that are less than or equal to it. A GPU backend
+/// uploads it to quantise exactly as the reference renderer does.
+pub fn srgb_thresholds() -> &'static [f32; 255] {
+    &THRESHOLDS
+}
+
 /// A premultiplied linear-light RGBA colour. Alpha is linear.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Premul {

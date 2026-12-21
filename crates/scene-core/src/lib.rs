@@ -28,7 +28,9 @@ pub use diag::{Code, Diagnostic, FieldPath};
 pub use fsx::SceneDir;
 pub use geometry::{OutputGeometry, Placement, ScalingMode, Transform};
 pub use manifest::Manifest;
-pub use render::{Frame, PREVIEW_BOX, RenderLimits, RenderTarget, SceneRenderer};
+pub use render::{
+    Frame, LayerSource, LayerView, PREVIEW_BOX, RenderLimits, RenderTarget, SceneRenderer,
+};
 pub use standalone::{StandaloneScene, standalone_manifest};
 pub use time::{PlaybackMode, SceneClock, SceneTime, Speed};
 pub use validate::{ValidatedScene, validate_manifest_bytes, validate_scene};

@@ -2,14 +2,14 @@
 
 ## 1. Renderer crate and offscreen path
 
-- [ ] 1.1 Add the renderer workspace member with wgpu and WGSL, and verify it builds with `--locked` and depends on the scene core
-- [ ] 1.2 Implement capability probing and adapter selection with native-static fallback when wgpu fails, and verify a test that a forced init failure reports `gpu_animation` false without retries
-- [ ] 1.3 Implement R8Uint index and 256-entry palette textures, static textures and streamed APNG frames, and verify an upload-counter test for palette-only ticks and still scenes
+- [x] 1.1 Add the renderer workspace member with wgpu and WGSL, and verify it builds with `--locked` and depends on the scene core
+- [x] 1.2 Implement capability probing and adapter selection with native-static fallback when wgpu fails, and verify a test that a forced init failure reports `gpu_animation` false without retries
+- [x] 1.3 Implement R8Uint index and 256-entry palette textures, static textures and streamed APNG frames, and verify an upload-counter test for palette-only ticks and still scenes
 
 ## 2. Compositing parity (G4)
 
-- [ ] 2.1 Implement linear-light compositing, scaling pass and single sRGB quantisation, and verify offscreen renders of every golden fixture match the CPU reference within tolerance
-- [ ] 2.2 Implement output transform and fractional scale handling, and verify the scaling-geometry fixtures offscreen
+- [x] 2.1 Implement linear-light compositing, scaling pass and single sRGB quantisation, and verify offscreen renders of every golden fixture match the CPU reference within tolerance
+- [x] 2.2 Implement output transform and fractional scale handling, and verify the scaling-geometry fixtures offscreen
 
 ## 3. Budgets and failure handling (G6)
 

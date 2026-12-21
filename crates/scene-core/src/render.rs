@@ -179,6 +179,54 @@ impl PreparedLayer {
     }
 }
 
+/// Read-only view of one prepared layer, for a backend that renders the same
+/// prepared scene elsewhere (the GPU renderer). Values are those that the
+/// reference renderer composites after the last [`SceneRenderer::advance`].
+#[derive(Debug, Clone, Copy)]
+pub struct LayerView<'a> {
+    /// Left edge in canvas pixels; may be negative.
+    pub x: i64,
+    /// Top edge in canvas pixels; may be negative.
+    pub y: i64,
+    /// Layer width in pixels.
+    pub width: u32,
+    /// Layer height in pixels.
+    pub height: u32,
+    /// Opacity at working precision.
+    pub opacity: f32,
+    /// The pixel source.
+    pub source: LayerSource<'a>,
+}
+
+/// The pixel source of a [`LayerView`].
+#[derive(Debug, Clone, Copy)]
+pub enum LayerSource<'a> {
+    /// A static image: straight sRGB RGBA8, row-major.
+    Image(&'a RgbaImage),
+    /// An indexed layer: one index per pixel and the palette.
+    Indexed {
+        /// Row-major indices, one byte per pixel.
+        indices: &'a [u8],
+        /// The source palette in PLTE order.
+        palette: &'a [[u8; 4]],
+        /// The layer's cycles.
+        cycles: &'a [Cycle],
+        /// The palette evaluated at the last [`SceneRenderer::advance`],
+        /// premultiplied linear light. Indices at or beyond its length are
+        /// transparent. Empty before the first advance.
+        evaluated: &'a [Premul],
+    },
+    /// An APNG layer: the composed canvas at the last advance.
+    Apng {
+        /// The presented frame index.
+        frame: usize,
+        /// The presented canvas, premultiplied linear light, row-major.
+        canvas: &'a [Premul],
+        /// The layer's timeline.
+        timeline: &'a apng::ApngTimeline,
+    },
+}
+
 /// A prepared scene that renders frames.
 #[derive(Debug, Clone)]
 pub struct SceneRenderer {
@@ -437,6 +485,46 @@ impl SceneRenderer {
         }
     }
 
+    /// The opaque background in linear light.
+    pub fn background(&self) -> Linear {
+        self.background
+    }
+
+    /// The opaque background as 8-bit sRGB, used for uncovered margins.
+    pub fn background_srgb(&self) -> [u8; 3] {
+        self.background_srgb
+    }
+
+    /// The prepared layers, back to front.
+    pub fn layers(&self) -> impl ExactSizeIterator<Item = LayerView<'_>> {
+        self.layers.iter().map(|layer| LayerView {
+            x: layer.x,
+            y: layer.y,
+            width: layer.width,
+            height: layer.height,
+            opacity: layer.opacity,
+            source: match &layer.source {
+                Source::Image(image) => LayerSource::Image(image),
+                Source::Indexed {
+                    indices,
+                    palette,
+                    cycles,
+                    evaluated,
+                } => LayerSource::Indexed {
+                    indices,
+                    palette,
+                    cycles,
+                    evaluated,
+                },
+                Source::Apng(player) => LayerSource::Apng {
+                    frame: player.presented_frame(),
+                    canvas: player.canvas(),
+                    timeline: player.timeline(),
+                },
+            },
+        })
+    }
+
     /// The placement of the scene for `target`.
     pub fn placement(&self, target: RenderTarget) -> Placement {
         let (output, mode) = match target {
@@ -528,9 +616,11 @@ impl SceneRenderer {
         }
     }
 
-    /// Evaluates every layer's time-dependent state at `t`. Returns whether
-    /// an APNG layer is degraded.
-    fn advance(&mut self, t: SceneTime) -> bool {
+    /// Evaluates every layer's time-dependent state at `t` without producing
+    /// pixels: palettes and APNG canvases, as [`SceneRenderer::render`] does
+    /// first. Returns whether an APNG layer is degraded. A GPU backend calls
+    /// this and then reads [`SceneRenderer::layers`].
+    pub fn advance(&mut self, t: SceneTime) -> bool {
         let mut degraded = false;
         for layer in &mut self.layers {
             match &mut layer.source {
