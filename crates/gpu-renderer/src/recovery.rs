@@ -37,6 +37,8 @@ pub enum RecoveryDecision {
 pub struct RecoveryPolicy {
     allowance: bool,
     degraded: bool,
+    /// An attempt was granted and has not run yet.
+    pending: bool,
     attempts: u64,
 }
 
@@ -52,6 +54,7 @@ impl RecoveryPolicy {
         RecoveryPolicy {
             allowance: true,
             degraded: false,
+            pending: false,
             attempts: 0,
         }
     }
@@ -66,9 +69,25 @@ impl RecoveryPolicy {
         self.attempts
     }
 
+    /// The current decision, without granting anything: `Attempt` while a
+    /// granted attempt has not run yet.
+    pub fn decision(&self) -> RecoveryDecision {
+        if self.pending {
+            RecoveryDecision::Attempt
+        } else if self.degraded {
+            RecoveryDecision::StayDegraded
+        } else {
+            RecoveryDecision::Healthy
+        }
+    }
+
     fn take(&mut self) -> RecoveryDecision {
+        if self.pending {
+            return RecoveryDecision::Attempt;
+        }
         if self.allowance {
             self.allowance = false;
+            self.pending = true;
             self.attempts += 1;
             RecoveryDecision::Attempt
         } else {
@@ -85,12 +104,15 @@ impl RecoveryPolicy {
     /// A recovery attempt failed. The output stays degraded until a trigger.
     pub fn attempt_failed(&mut self) {
         self.degraded = true;
+        self.pending = false;
     }
 
     /// A recovery attempt succeeded. The used attempt is not given back: a
-    /// further loss stays degraded until a trigger.
+    /// further loss stays degraded until a trigger. A new assignment that
+    /// replaces a degraded scene also counts as recovered.
     pub fn recovered(&mut self) {
         self.degraded = false;
+        self.pending = false;
     }
 
     /// A device change, output change or explicit Retry.
@@ -144,6 +166,19 @@ mod tests {
             policy.trigger(RecoveryTrigger::DeviceChange),
             RecoveryDecision::Attempt
         );
+    }
+
+    #[test]
+    fn a_granted_attempt_stays_pending_until_it_runs() {
+        let mut policy = RecoveryPolicy::new();
+        assert_eq!(policy.decision(), RecoveryDecision::Healthy);
+        assert_eq!(policy.lost(), RecoveryDecision::Attempt);
+        // Later frames before the attempt runs still report it.
+        assert_eq!(policy.decision(), RecoveryDecision::Attempt);
+        assert_eq!(policy.lost(), RecoveryDecision::Attempt);
+        assert_eq!(policy.attempts(), 1);
+        policy.attempt_failed();
+        assert_eq!(policy.decision(), RecoveryDecision::StayDegraded);
     }
 
     #[test]

@@ -211,6 +211,13 @@ fn injected_device_loss_degrades_and_recovers_once() {
     // The poster fallback renders on the CPU.
     let poster = out.poster(output(640, 360)).unwrap();
     assert_eq!((poster.width, poster.height), (640, 360));
+    // A frame before the attempt runs still reports the granted attempt.
+    assert_eq!(
+        out.render(SceneTime::from_millis(50), output(640, 360), PLAYING),
+        FrameOutcome::Fallback(Fallback::DeviceLost {
+            decision: RecoveryDecision::Attempt
+        })
+    );
 
     // The one recovery attempt, on a freshly probed device.
     let backend = GpuBackend::probe(ProbeOptions::default());
@@ -250,6 +257,39 @@ fn injected_device_loss_degrades_and_recovers_once() {
         output(640, 360),
         PLAYING
     )));
+}
+
+#[test]
+fn a_new_assignment_after_a_failed_recovery_is_healthy() {
+    let Some(context) = gpu() else { return };
+    let mut out = OutputRenderer::new("DP-1", Ledger::new(DEFAULT_BUDGETS));
+    out.assign(&context, "harbour", Ok(starter("harbour-dusk")))
+        .unwrap();
+    context.simulate_device_loss();
+    assert_eq!(
+        out.render(SceneTime::ZERO, output(640, 360), PLAYING),
+        FrameOutcome::Fallback(Fallback::DeviceLost {
+            decision: RecoveryDecision::Attempt
+        })
+    );
+    // The attempt fails on the same lost device.
+    assert!(out.recover(&context).is_err());
+    assert!(out.recovery().is_degraded());
+
+    let backend = GpuBackend::probe(ProbeOptions::default());
+    let fresh = backend.context().unwrap().clone();
+    out.assign(&fresh, "lagoon", Ok(starter("lagoon-light")))
+        .unwrap();
+    assert!(rendered(out.render(
+        SceneTime::ZERO,
+        output(640, 360),
+        PLAYING
+    )));
+    assert!(!out.recovery().is_degraded());
+    assert_eq!(
+        out.trigger(RecoveryTrigger::OutputChange),
+        RecoveryDecision::Healthy
+    );
 }
 
 #[test]

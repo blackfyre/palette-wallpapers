@@ -11,8 +11,10 @@
 //!   counting intermediate targets and output buffers by actual format and
 //!   buffer count.
 //!
-//! A charge is reserved before anything is allocated, so an oversized request
-//! fails with `ResourceLimit` before an assignment changes. Disposable charges
+//! A charge is reserved before any GPU resource is allocated, so an oversized
+//! request fails with `ResourceLimit` before an assignment changes. The scene
+//! core has already decoded the scene at that point: its CPU memory is charged
+//! with the GPU estimate and freed when the refusal drops it. Disposable charges
 //! (caches that can be rebuilt) are evicted first, oldest first; retained
 //! charges of another scene are never evicted. Dropping a [`Reservation`]
 //! releases its charge.

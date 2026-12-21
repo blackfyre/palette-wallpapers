@@ -116,9 +116,11 @@ impl<P> OutputRenderer<P> {
         let owner = self.owner();
         match GpuScene::prepare(Arc::clone(context), renderer, &self.ledger, owner) {
             Ok(prepared) => {
-                // The old scene and any fallback are released only now.
+                // The old scene and any fallback are released only now. A
+                // degraded output is healthy again.
                 self.scene = Some(prepared);
                 self.degraded = None;
+                self.recovery.recovered();
                 self.presentation.committed(profile);
                 Ok(())
             }
@@ -137,11 +139,7 @@ impl<P> OutputRenderer<P> {
         let Some(scene) = self.scene.as_mut() else {
             return FrameOutcome::Fallback(match self.degraded {
                 Some(_) => Fallback::DeviceLost {
-                    decision: if self.recovery.is_degraded() {
-                        RecoveryDecision::StayDegraded
-                    } else {
-                        RecoveryDecision::Healthy
-                    },
+                    decision: self.recovery.decision(),
                 },
                 None => Fallback::NoScene,
             });
