@@ -19,9 +19,9 @@
 
 ## 4. Scheduling (G6)
 
-- [ ] 4.1 Implement due-time scheduling with frame caps, readiness and bounded pending frames, and verify tests for the 400 ms step at 30 FPS and the stalled-compositor case
-- [ ] 4.2 Implement idle rules (paused, static, disconnected, locked, sleeping, suspended, unmapped) and reduced-motion handling, and verify redraw-counter tests
-- [ ] 4.3 Verify per-output isolation with a test where one output's failure does not delay another
+- [x] 4.1 Implement due-time scheduling with frame caps, readiness and bounded pending frames, and verify tests for the 400 ms step at 30 FPS and the stalled-compositor case
+- [x] 4.2 Implement idle rules (paused, static, disconnected, locked, sleeping, suspended, unmapped) and reduced-motion handling, and verify redraw-counter tests
+- [x] 4.3 Verify per-output isolation with a test where one output's failure does not delay another
 
 ## 5. Output adapter (requires G1 pass)
 
@@ -30,5 +30,5 @@
 
 ## 6. Measurement (G6)
 
-- [ ] 6.1 Add instrumentation for uploads, scheduled and due frames, missed deadlines, render latency and memory ledger, and verify counters appear in diagnostics
+- [x] 6.1 Add instrumentation for uploads, scheduled and due frames, missed deadlines, render latency and memory ledger, and verify counters appear in diagnostics
 - [ ] 6.2 Run the handover §7 performance protocol (still, palette-only and hybrid scenes; 60-second steady state; 30-minute repeated-change run; second output; static baseline and hardware-decoded video comparison), and record results in `docs/g6/` as measurements, not conformance claims

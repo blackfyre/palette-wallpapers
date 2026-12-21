@@ -13,10 +13,12 @@
 //!   output buffer and degrades the output; the requested profile is kept.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use scene_core::{Diagnostic, Frame, RenderTarget, SceneRenderer, SceneTime};
 
 use crate::context::GpuContext;
+use crate::diagnostics::RenderLatency;
 use crate::ledger::{Ledger, LimitExceeded, Owner, Pool, Reservation, Retention};
 use crate::presentation::{Presentation, PresentedKind};
 use crate::recovery::{RecoveryDecision, RecoveryPolicy, RecoveryTrigger};
@@ -68,6 +70,7 @@ pub struct OutputRenderer<P> {
     degraded: Option<Degraded>,
     presentation: Presentation<P>,
     recovery: RecoveryPolicy,
+    latency: RenderLatency,
 }
 
 impl<P> OutputRenderer<P> {
@@ -81,7 +84,23 @@ impl<P> OutputRenderer<P> {
             degraded: None,
             presentation: Presentation::new(),
             recovery: RecoveryPolicy::new(),
+            latency: RenderLatency::default(),
         }
+    }
+
+    /// The output name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The ledger this output charges.
+    pub fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+
+    /// The CPU render latency of this output's rendered frames.
+    pub fn render_latency(&self) -> RenderLatency {
+        self.latency
     }
 
     /// The presentation model.
@@ -144,8 +163,10 @@ impl<P> OutputRenderer<P> {
                 None => Fallback::NoScene,
             });
         };
+        let started = Instant::now();
         match scene.render(t, target) {
             Ok(frame) => {
+                self.latency.record(started.elapsed());
                 self.presentation.presented(kind);
                 FrameOutcome::Rendered(frame)
             }
