@@ -7,7 +7,7 @@ These sessions run at the desk, in your own account. Agents do not run them, bec
 | [P0](#p0-preparation) | Fetch the branch and build the probe and candidates. An agent can do this. | 5 minutes, plus about 3 minutes of build time |
 | [S1](#s1-sudo-reads) | Firmware versions and default kernel | 5 minutes |
 | [S2](#s2-probe-at-the-desk) | Probe visual check, refresh timing, cable replug, lock baseline | 20 minutes |
-| [S3](#s3-removed) | Removed by the boss on 2026-12-21 | – |
+| [S3](#s3-removed) | Partly run on 2026-12-21 (install, 5 managed logins, uninstall), then removed by the boss | done |
 | [S4](#s4-candidate-2) | Candidate 2 in your session | about 35 minutes |
 
 The times assume the builds exist. S4 needs two logins: one after the install and one after the uninstall.
@@ -84,7 +84,7 @@ What the probe shows: a coloured gradient, a white border at the four screen edg
 
 ## S3. Removed
 
-The boss removed S3 on 2026-12-21. Candidate 1 does not run in your session. About half of the planned S3 and S4 checks re-tested established COSMIC behaviour, not our code. Without an upstream configuration hook, both candidates ship as a replacement cosmic-bg binary, so candidate 2 is the realistic delivery route. The descoped checks and the evidence that each G1 requirement now rests on are in `docs/g1/test-plan.md`, section "Scope decision of 2026-12-21".
+The boss removed S3 on 2026-12-21, after running the install, five logins with DP-1 managed, and the uninstall that morning. The results are in `docs/g1/test-plan.md`, section "Partial S3 result (2026-12-21)". Do not run the rest of S3. About half of the planned S3 and S4 checks re-tested established COSMIC behaviour, not our code. Without an upstream configuration hook, both candidates ship as a replacement cosmic-bg binary, so candidate 2 is the realistic delivery route. The descoped checks and the evidence that each G1 requirement now rests on are in `docs/g1/test-plan.md`, section "Scope decision of 2026-12-21".
 
 ## S4. Candidate 2
 

@@ -116,5 +116,5 @@ Build and run: `gcc -o reg reg.c $(pkg-config --cflags --libs wayland-client) &&
 
 | Field | Why it is open | How it is closed |
 |---|---|---|
-| Version set under kernel 7.3.9-200.fc44 | The default boot kernel differs from the running one. No step has run on 7.3.9. | After the next reboot, record `uname -r` and the firmware versions again (S1 steps 2 and 3), and add a column for the new set (test plan R8) |
+| Version set under kernel 7.3.9-200.fc44 | The default boot kernel differs from the running one. The partial S3 run (2026-12-21) ran on 7.3.9. The firmware versions under 7.3.9 are not yet read. | After the next reboot, record `uname -r` and the firmware versions again (S1 steps 2 and 3), and add a column for the new set (test plan R8) |
 | Second display model, mode, scale and refresh | No second display yet | Test plan section D [deferred: second display] |
