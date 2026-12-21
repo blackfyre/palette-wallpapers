@@ -55,6 +55,23 @@ const fn default_transition() -> u64 {
     500
 }
 
+impl Entry {
+    /// A new entry with cosmic-bg-config 1.12.0 `Entry::new` defaults, as COSMIC Settings
+    /// creates one. Used only when no existing entry parses.
+    fn new(source: Source) -> Self {
+        Self {
+            output: String::new(),
+            source,
+            filter_by_theme: false,
+            rotation_frequency: 900,
+            transition_duration: default_transition(),
+            filter_method: FilterMethod::default(),
+            scaling_mode: ScalingMode::default(),
+            sampling_method: SamplingMethod::default(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 enum Source {
     Path(PathBuf),
@@ -288,6 +305,20 @@ fn scaling_mode(still: &Still) -> ScalingMode {
     }
 }
 
+/// The current entry of `key` (the user's, else the system default), `None` when absent or
+/// unparseable. An unparseable key is reported, never silently treated as absent.
+fn existing_entry(bg: &CosmicBg, config: &str, key: &str) -> Option<Entry> {
+    match bg.open(config, BG_VERSION).ok()?.get::<Entry>(key) {
+        Ok(e) => Some(e),
+        Err(e) => {
+            if e.is_err() {
+                crate::diag::log("native.entry_unparsed", &[]);
+            }
+            None
+        }
+    }
+}
+
 /// Native (pre-service) content of a key: the snapshot when the service touched it, else current.
 /// Builds the key plan for `desired`. Pure apart from reads.
 fn plan(
@@ -297,23 +328,15 @@ fn plan(
     desired: &Desired,
 ) -> Vec<(String, Op)> {
     let base = |key: &str, still: &Still| {
-        // Keep the user's other entry fields where the current entry parses.
-        let mut e: Entry = bg
-            .get(config, key)
-            .or_else(|| bg.get(config, ALL))
-            .unwrap_or(Entry {
-                output: String::new(),
-                source: Source::Color(Color::Single([0.0; 3])),
-                filter_by_theme: false,
-                rotation_frequency: 300,
-                transition_duration: default_transition(),
-                filter_method: FilterMethod::default(),
-                scaling_mode: ScalingMode::default(),
-                sampling_method: SamplingMethod::default(),
-            });
+        // Change only what the still needs (output, source, scaling) and keep every other field
+        // of the current entry: rotation_frequency, transition_duration, filter_method,
+        // sampling_method and filter_by_theme (issue #50). Defaults apply only when neither this
+        // key nor `all` parses; the raw prior content is in the snapshot either way.
+        let mut e: Entry = existing_entry(bg, config, key)
+            .or_else(|| existing_entry(bg, config, ALL))
+            .unwrap_or_else(|| Entry::new(Source::Color(Color::Single([0.0; 3]))));
         e.output = key.strip_prefix("output.").unwrap_or(key).to_owned();
         e.source = Source::Path(still.path.clone());
-        e.filter_by_theme = false;
         e.scaling_mode = scaling_mode(still);
         e
     };
@@ -811,6 +834,91 @@ mod tests {
         assert_eq!(bg.read_raw(DARK, ALL).unwrap(), dark);
         assert_eq!(bg.read_raw(LIGHT, ALL).unwrap(), light);
         assert!(snap.is_empty());
+    }
+
+    #[test]
+    fn still_keeps_unrelated_entry_fields_in_both_modes() {
+        // Issue #50: only output, source and scaling change.
+        let t = tmp("keep");
+        let bg = CosmicBg::at(&t.0);
+        for config in CONFIGS {
+            let entry = Entry {
+                output: "all".into(),
+                source: Source::Color(Color::Single([0.1, 0.2, 0.3])),
+                filter_by_theme: true,
+                rotation_frequency: 900,
+                transition_duration: 700,
+                filter_method: FilterMethod::Nearest,
+                scaling_mode: ScalingMode::Stretch,
+                sampling_method: SamplingMethod::Random,
+            };
+            bg.set(config, ALL, &entry).unwrap();
+            bg.set(config, SAME_ON_ALL, &true).unwrap();
+        }
+        let mut snap = Vec::new();
+        let desired = Desired {
+            default: Some(still("/lib/a.png", Scaling::Fill)),
+            outputs: vec![(
+                "DP-1".into(),
+                Want::Managed(still("/lib/b.png", Scaling::Fit)),
+            )],
+        };
+        apply(&bg, &mut snap, &desired, ok).unwrap();
+        for config in CONFIGS {
+            for (key, path, scaling) in [
+                (ALL, "/lib/a.png", ScalingMode::Zoom),
+                (
+                    "output.DP-1",
+                    "/lib/b.png",
+                    ScalingMode::Fit([1.0, 0.0, 0.0]),
+                ),
+            ] {
+                let e: Entry = bg.get(config, key).unwrap();
+                let at = format!("{config} {key}");
+                assert_eq!(e.source, Source::Path(path.into()), "{at}");
+                assert_eq!(e.scaling_mode, scaling, "{at}");
+                assert_eq!(e.rotation_frequency, 900, "{at}");
+                assert_eq!(e.transition_duration, 700, "{at}");
+                assert_eq!(e.filter_method, FilterMethod::Nearest, "{at}");
+                assert_eq!(e.sampling_method, SamplingMethod::Random, "{at}");
+                assert!(e.filter_by_theme, "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn unparseable_key_gets_cosmic_defaults_and_restores_byte_identical() {
+        let t = tmp("unparsed");
+        let bg = CosmicBg::at(&t.0);
+        native_both(&bg);
+        let garbage = "(output: \"all\", source: Unknown(1))";
+        for config in CONFIGS {
+            std::fs::write(bg.key_path(config, ALL).unwrap(), garbage).unwrap();
+        }
+        let mut snap = Vec::new();
+        let desired = Desired {
+            default: Some(still("/lib/a.png", Scaling::Fill)),
+            outputs: vec![],
+        };
+        apply(&bg, &mut snap, &desired, ok).unwrap();
+        for config in CONFIGS {
+            let e: Entry = bg.get(config, ALL).unwrap();
+            assert_eq!(e.rotation_frequency, 900, "cosmic-bg Entry::new, {config}");
+            assert!(
+                snap.iter().any(|k| k.config == config
+                    && k.key == ALL
+                    && k.previous.as_deref() == Some(garbage)),
+                "raw prior content recorded, {config}"
+            );
+        }
+        restore_all(&bg, &mut snap).unwrap();
+        for config in CONFIGS {
+            assert_eq!(
+                bg.read_raw(config, ALL).unwrap().as_deref(),
+                Some(garbage),
+                "{config}"
+            );
+        }
     }
 
     #[test]
