@@ -252,8 +252,9 @@ impl Hold {
 /// Scheduler counters for diagnostics (task 6.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SchedulerCounters {
-    /// Due content changes that were scheduled: each distinct due time for
-    /// which a wake-up was returned.
+    /// Due content changes the scheduler planned a frame for: each distinct
+    /// due scene time. While content changes, this exceeds `due_frames` by at
+    /// most one, the change still waiting.
     pub scheduled_frames: u64,
     /// Frames presented because a content change was due.
     pub due_frames: u64,
@@ -261,6 +262,8 @@ pub struct SchedulerCounters {
     /// motion change or the first frame.
     pub refresh_frames: u64,
     /// Due frames presented more than one cap interval after their due time.
+    /// A frame is due when its content changes or, if later, when the frame
+    /// cap allows the next present.
     pub missed_deadlines: u64,
     /// The largest delay of a due frame after its due time.
     pub max_lateness: Duration,
@@ -290,6 +293,7 @@ pub struct FrameScheduler {
     reduced_motion: bool,
     refresh: bool,
     pending: Option<Pending>,
+    last_probe: Option<Duration>,
     next_token: u64,
     last_present: Option<Duration>,
     /// The scene time of the content on screen; `None` before the first frame.
@@ -318,6 +322,7 @@ impl FrameScheduler {
             reduced_motion: false,
             refresh: true,
             pending: None,
+            last_probe: None,
             next_token: 0,
             last_present: None,
             shown: None,
@@ -402,7 +407,8 @@ impl FrameScheduler {
     }
 
     /// Sets or clears a hold. When the last hold clears, any unanswered frame
-    /// request is forgotten and one fresh frame is asked for.
+    /// request is forgotten and one fresh frame is asked for. An output that
+    /// was hidden stays hidden until a probe is answered in time.
     pub fn set_hold(&mut self, hold: Hold, on: bool, now: Duration) {
         let before = self.holds;
         if on {
@@ -412,7 +418,7 @@ impl FrameScheduler {
         }
         if before != 0 && self.holds == 0 {
             self.pending = None;
-            self.hidden = false;
+            self.last_probe = None;
             self.refresh = true;
         }
         self.sync_clock(now);
@@ -442,7 +448,7 @@ impl FrameScheduler {
                 self.sync_clock(now);
             }
         } else if !prompt {
-            self.hide(pending.committed_at + self.hidden_after);
+            self.hide(pending.committed_at.saturating_add(self.hidden_after));
         }
     }
 
@@ -462,7 +468,7 @@ impl FrameScheduler {
             return idle(None);
         }
         if let Some(pending) = self.pending {
-            let deadline = pending.committed_at + self.hidden_after;
+            let deadline = pending.committed_at.saturating_add(self.hidden_after);
             if !self.hidden && now > deadline {
                 self.hide(deadline);
             }
@@ -470,7 +476,16 @@ impl FrameScheduler {
             return idle(wake);
         }
         if self.hidden {
+            // Probes are at least the hidden threshold apart, so a failed
+            // probe cannot turn into a busy loop.
+            let next_probe = self
+                .last_probe
+                .map(|last| last.saturating_add(self.hidden_after));
+            if let Some(next) = next_probe.filter(|&next| now < next) {
+                return idle(Some(next));
+            }
             let token = self.commit(now);
+            self.last_probe = Some(now);
             self.counters.probes += 1;
             return Decision {
                 action: Action::Probe { token },
@@ -489,16 +504,20 @@ impl FrameScheduler {
         } else {
             self.shown.and_then(|shown| self.content.next_change(shown))
         };
+        if let Some(due) = due.filter(|_| !self.refresh)
+            && self.scheduled != Some(due)
+        {
+            self.scheduled = Some(due);
+            self.counters.scheduled_frames += 1;
+        }
         let content_due = due.filter(|&due| target >= due);
-        let ready_at = self.last_present.map(|last| last + self.cap.interval());
+        let ready_at = self
+            .last_present
+            .map(|last| last.saturating_add(self.cap.interval()));
 
         if !self.refresh && content_due.is_none() {
             let wake = due.map(|due| {
-                if self.scheduled != Some(due) {
-                    self.scheduled = Some(due);
-                    self.counters.scheduled_frames += 1;
-                }
-                let at = now + self.wall(due.as_nanos() - target.as_nanos());
+                let at = now.saturating_add(self.wall(due.as_nanos() - target.as_nanos()));
                 ready_at.map_or(at, |ready| at.max(ready))
             });
             return idle(wake);
@@ -519,8 +538,11 @@ impl FrameScheduler {
         if due_frame {
             self.counters.due_frames += 1;
             if let Some(due) = content_due {
-                // The wall time since the due scene time was reached.
-                let lateness = self.wall_floor(time.as_nanos().saturating_sub(due.as_nanos()));
+                // The frame was due when its content changed or, if later,
+                // when the frame cap allowed it.
+                let changed = now.saturating_sub(self.wall_floor(time.as_nanos() - due.as_nanos()));
+                let due_at = ready_at.map_or(changed, |ready| changed.max(ready));
+                let lateness = now.saturating_sub(due_at);
                 self.counters.max_lateness = self.counters.max_lateness.max(lateness);
                 if lateness > self.cap.interval() {
                     self.counters.missed_deadlines += 1;
@@ -544,7 +566,9 @@ impl FrameScheduler {
     /// The first instant at which an unanswered request committed at
     /// `committed_at` marks the output hidden.
     fn hidden_deadline(&self, committed_at: Duration) -> Duration {
-        committed_at + self.hidden_after + Duration::from_nanos(1)
+        committed_at
+            .saturating_add(self.hidden_after)
+            .saturating_add(Duration::from_nanos(1))
     }
 
     fn commit(&mut self, now: Duration) -> FrameToken {
@@ -657,6 +681,61 @@ mod tests {
         // The last frame of the last play holds from 400 ms on.
         assert_eq!(next(400), None);
         assert_eq!(next(900), None);
+    }
+
+    fn hidden_scheduler() -> (FrameScheduler, Duration) {
+        let content = ContentTimeline::new(&[cycle(0, 3, 400, Interpolation::Smooth)], []);
+        let mut scheduler = FrameScheduler::new(
+            content,
+            PlaybackMode::Playing,
+            Speed::NORMAL,
+            FrameCap::Fps30,
+            Duration::ZERO,
+        );
+        let Action::Present { token, .. } = scheduler.poll(Duration::ZERO).action else {
+            panic!("first frame");
+        };
+        // The answer comes late, as for a locked session.
+        let now = Duration::from_millis(995);
+        scheduler.frame_done(token, now);
+        assert!(scheduler.is_hidden());
+        (scheduler, now)
+    }
+
+    #[test]
+    fn failed_probes_are_spaced_by_the_hidden_threshold() {
+        let (mut scheduler, mut now) = hidden_scheduler();
+        let mut probes = Vec::new();
+        for _ in 0..1_000 {
+            let decision = scheduler.poll(now);
+            if let Action::Probe { token } = decision.action {
+                probes.push(now);
+                scheduler.frame_failed(token);
+            }
+            // Poll again at once, as a careless event loop might.
+            now += Duration::from_millis(1);
+        }
+        assert!(probes.len() >= 3);
+        for pair in probes.windows(2) {
+            assert!(pair[1] - pair[0] >= HIDDEN_AFTER);
+        }
+    }
+
+    #[test]
+    fn an_unbounded_hidden_threshold_never_overflows() {
+        let content = ContentTimeline::new(&[cycle(0, 3, 400, Interpolation::Smooth)], []);
+        let mut scheduler = FrameScheduler::new(
+            content,
+            PlaybackMode::Playing,
+            Speed::NORMAL,
+            FrameCap::Fps30,
+            Duration::from_secs(5),
+        )
+        .with_hidden_after(Duration::MAX);
+        let decision = scheduler.poll(Duration::from_secs(5));
+        assert_eq!(decision.wake, Some(Duration::MAX));
+        assert_eq!(scheduler.poll(Duration::from_secs(6)).action, Action::Idle);
+        assert!(!scheduler.is_hidden());
     }
 
     #[test]

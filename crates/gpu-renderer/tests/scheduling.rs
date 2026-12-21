@@ -25,7 +25,11 @@ fn secs(secs: u64) -> Duration {
 
 /// The first refresh strictly after `at`.
 fn next_refresh(at: Duration) -> Duration {
-    let refresh = REFRESH.as_nanos();
+    next_refresh_of(REFRESH, at)
+}
+
+fn next_refresh_of(refresh: Duration, at: Duration) -> Duration {
+    let refresh = refresh.as_nanos();
     Duration::from_nanos(u64::try_from((at.as_nanos() / refresh + 1) * refresh).unwrap())
 }
 
@@ -33,6 +37,11 @@ type Compositor = Box<dyn Fn(Duration) -> Option<Duration>>;
 
 fn visible() -> Compositor {
     Box::new(|committed| Some(next_refresh(committed)))
+}
+
+/// Visible at another refresh period.
+fn visible_at(refresh: Duration) -> Compositor {
+    Box::new(move |committed| Some(next_refresh_of(refresh, committed)))
 }
 
 /// Locked from `from` until `until`: the surface is not rendered.
@@ -73,6 +82,8 @@ struct Output {
     compositor: Compositor,
     /// Every render fails, so no frame request is committed.
     failing: bool,
+    /// How late the event loop's timer fires after a requested wake-up.
+    timer_slack: Duration,
     pending: Option<(FrameToken, Duration)>,
     wake: Option<Duration>,
     presents: Vec<Present>,
@@ -86,6 +97,7 @@ impl Output {
             scheduler,
             compositor: visible(),
             failing: false,
+            timer_slack: Duration::ZERO,
             pending: None,
             wake: Some(Duration::ZERO),
             presents: Vec::new(),
@@ -131,10 +143,13 @@ impl Output {
     }
 
     fn next_event(&self) -> Option<Duration> {
-        [self.wake, self.pending.map(|(_, answer)| answer)]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.wake.map(|wake| wake + self.timer_slack),
+            self.pending.map(|(_, answer)| answer),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn presents_between(&self, from: Duration, until: Duration) -> Vec<Present> {
@@ -224,6 +239,30 @@ fn a_smooth_cycle_at_a_15_fps_cap_on_a_60_hz_output() {
             .len();
         assert!(frames <= 15, "{frames} frames in second {second}");
     }
+    let counters = output.scheduler.counters();
+    assert_eq!(counters.missed_deadlines, 0);
+    assert!(counters.scheduled_frames - counters.due_frames <= 1);
+}
+
+#[test]
+fn smooth_frames_are_not_missed_on_a_late_timer_or_a_slower_refresh() {
+    // The timer fires 2 µs late.
+    let mut late = Output::new(scheduler(smooth(), FrameCap::Fps15, Duration::ZERO));
+    late.timer_slack = Duration::from_micros(2);
+    run_one(&mut late, Duration::ZERO, secs(10));
+    let counters = late.scheduler.counters();
+    assert!(counters.due_frames >= 140);
+    assert_eq!(counters.missed_deadlines, 0);
+    assert!(counters.max_lateness <= Duration::from_micros(2));
+
+    // A 60 FPS cap on a 59.94 Hz output: readiness, not the cap, sets the pace.
+    let mut slow = Output::new(scheduler(smooth(), FrameCap::Fps60, Duration::ZERO))
+        .with(visible_at(Duration::from_nanos(16_683_350)));
+    run_one(&mut slow, Duration::ZERO, secs(10));
+    let counters = slow.scheduler.counters();
+    assert!(counters.due_frames >= 590);
+    assert_eq!(counters.missed_deadlines, 0);
+    assert!(counters.scheduled_frames - counters.due_frames <= 1);
 }
 
 #[test]
@@ -350,6 +389,28 @@ fn a_locked_session_stops_presenting_and_resumes_from_the_frozen_time() {
     assert_eq!(after[1].time, SceneTime::from_millis(13_200));
     assert_eq!(after[1].at - after[0].at, ms(400));
     assert_eq!(output.scheduler.counters().hidden_transitions, 1);
+}
+
+#[test]
+fn sleeping_while_locked_does_not_present_behind_the_lock() {
+    let lock = ms(1_100);
+    let unlock = secs(30);
+    let mut output = Output::new(scheduler(stepped(400), FrameCap::Fps30, Duration::ZERO))
+        .with(locked(lock, unlock));
+    run_one(&mut output, Duration::ZERO, secs(3));
+    assert!(output.scheduler.is_hidden());
+    let presented = output.presents.len();
+    output.scheduler.set_hold(Hold::Sleeping, true, secs(3));
+    output.scheduler.set_hold(Hold::Sleeping, false, secs(10));
+    run_one(&mut output, secs(3), unlock);
+    assert_eq!(output.presents.len(), presented);
+    assert_eq!(output.scheduler.counters().hidden_transitions, 1);
+    // After the unlock, one fresh frame and then animation from 1,200 ms.
+    run_one(&mut output, unlock, unlock + secs(2));
+    let after = output.presents_between(unlock, unlock + secs(2));
+    assert_eq!(after[0].time, SceneTime::from_millis(1_200));
+    assert!(!after[0].due);
+    assert_eq!(after[1].time, SceneTime::from_millis(1_600));
 }
 
 #[test]
