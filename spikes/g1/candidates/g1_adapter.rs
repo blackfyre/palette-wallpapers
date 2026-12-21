@@ -11,7 +11,12 @@
 // Candidate 1 (default build): the pattern is presented on a wl_subsurface
 // placed above cosmic-bg's own layer surface, with an empty input region.
 // Candidate 2 (feature g1-candidate2): the pattern is presented on cosmic-bg's
-// layer surface itself, and the stock shm drawing skips that surface.
+// layer surface itself, and the stock shm drawing skips that surface. It also
+// presents a frame only after the previous frame's wl_surface.frame callback,
+// and stops presenting and stops scene time while callbacks are withheld, as
+// cosmic-comp does for a hidden surface, for example behind the lock screen
+// (G1 finding F10, g1_gpu::pacing). Candidate 1's subsurface received no frame
+// callbacks in a nested cosmic-comp, so candidate 1 keeps timer-only pacing.
 //
 // Both candidates:
 // - call unset_show_on_lock on managed outputs' layer surfaces, and
@@ -26,6 +31,7 @@ use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
 use g1_evidence::{Evidence, Injection, Managed, json};
+use g1_gpu::pacing::{Action, Change, HIDDEN_AFTER, Pacer};
 use g1_gpu::{AdapterPref, FrameResult, Gpu, Target};
 use sctk::compositor::Region;
 use sctk::output::OutputInfo;
@@ -69,6 +75,8 @@ struct ManagedOutput {
     scale120: u32,
     frames: u64,
     frames_window: u64,
+    /// Candidate 2 only: frame-callback gating and the scene clock of this output.
+    pacer: Option<Pacer>,
 }
 
 /// (output, name, layer surface, logical size, output info) of one stock layer.
@@ -160,6 +168,12 @@ fn derived_scale120(info: &OutputInfo, logical: (u32, u32)) -> Option<u32> {
         mode.dimensions.0
     } as f64;
     (logical.0 > 0).then(|| (pw / logical.0 as f64 * 120.0).round() as u32)
+}
+
+/// Scene time of a managed output: its pacer's clock (candidate 2) or
+/// CLOCK_MONOTONIC since the adapter started (candidate 1).
+fn scene_time(pacer: Option<&Pacer>, start: Instant, now: Instant) -> Duration {
+    pacer.map_or(now.saturating_duration_since(start), |p| p.scene_time(now))
 }
 
 /// Insert the adapter's timers into cosmic-bg's event loop.
@@ -359,6 +373,7 @@ impl CosmicBg {
             scale120,
             frames: 0,
             frames_window: 0,
+            pacer: (CANDIDATE == 2).then(|| Pacer::new(self.g1.start, HIDDEN_AFTER)),
         });
         Some(self.g1.outputs.len() - 1)
     }
@@ -529,17 +544,44 @@ impl CosmicBg {
         if !matches!(self.g1.state, GpuState::Ready) {
             return;
         }
-        let t = self.g1.start.elapsed().as_secs_f32();
         let mut lost = None;
         let Some(gpu) = self.g1.gpu.as_ref() else {
             return;
         };
+        let qh = &self.qh;
         for m in &mut self.g1.outputs {
             let Some(target) = m.target.as_mut() else {
                 continue;
             };
+            let present = m.child.as_ref().map_or(&m.parent, |c| &c.0);
+            let now = Instant::now();
+            if let Some(pacer) = m.pacer.as_mut() {
+                match pacer.action() {
+                    Action::Wait => continue,
+                    Action::Probe => {
+                        // Hidden: an empty commit only asks when the surface shows again.
+                        if pacer.needs_request() {
+                            present.frame(qh, present.clone());
+                            pacer.requested();
+                        }
+                        present.commit();
+                        pacer.committed(now);
+                        continue;
+                    }
+                    Action::Present => {}
+                }
+                if pacer.needs_request() {
+                    // wgpu's present commits this request together with the frame.
+                    present.frame(qh, present.clone());
+                    pacer.requested();
+                }
+            }
+            let t = scene_time(m.pacer.as_ref(), self.g1.start, now).as_secs_f32();
             match target.render(gpu, t, m.frames) {
                 FrameResult::Presented => {
+                    if let Some(pacer) = m.pacer.as_mut() {
+                        pacer.committed(Instant::now());
+                    }
                     m.frames += 1;
                     m.frames_window += 1;
                 }
@@ -561,9 +603,42 @@ impl CosmicBg {
         }
     }
 
+    /// Called by the stock frame-callback handler for every surface.
+    pub fn g1_frame_done(&mut self, surface: &WlSurface) {
+        let now = Instant::now();
+        let Some(m) = self
+            .g1
+            .outputs
+            .iter_mut()
+            .find(|m| m.child.as_ref().map_or(&m.parent, |c| &c.0) == surface)
+        else {
+            return;
+        };
+        let Some(pacer) = m.pacer.as_mut() else {
+            return;
+        };
+        let Some(change) = pacer.frame_done(now) else {
+            return;
+        };
+        let (event, reason) = match change {
+            Change::Hidden => ("render_paused", "frame callbacks withheld"),
+            Change::Visible => ("render_resumed", "frame callbacks answered"),
+        };
+        self.g1.ev.event(
+            event,
+            json!({
+                "output": m.name,
+                "reason": reason,
+                "frames_total": m.frames,
+                "scene_time_s": pacer.scene_time(now).as_secs_f64(),
+            }),
+        );
+    }
+
     pub fn g1_control(&mut self) {
-        // Per-second frame report. Scene time is CLOCK_MONOTONIC, which stops in suspend.
-        let phase = self.g1.start.elapsed().as_secs_f64();
+        // Per-second frame report. Scene time is CLOCK_MONOTONIC, which stops in
+        // suspend, minus the time the surface was hidden.
+        let now = Instant::now();
         for m in &mut self.g1.outputs {
             self.g1.ev.event(
                 "fps",
@@ -571,7 +646,8 @@ impl CosmicBg {
                     "output": m.name,
                     "frames_last_second": m.frames_window,
                     "frames_total": m.frames,
-                    "scene_time_s": phase,
+                    "scene_time_s": scene_time(m.pacer.as_ref(), self.g1.start, now).as_secs_f64(),
+                    "hidden": m.pacer.as_ref().is_some_and(|p| p.is_hidden(now)),
                     "logical": [m.logical.0, m.logical.1],
                     "scale": m.scale120 as f64 / 120.0,
                 }),

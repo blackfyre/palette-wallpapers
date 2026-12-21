@@ -6,6 +6,8 @@
 //! 24 squares that shows the frame number in binary, least significant bit on
 //! the left. Text is not drawn; the evidence log carries names and sizes.
 
+pub mod pacing;
+
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Arc;

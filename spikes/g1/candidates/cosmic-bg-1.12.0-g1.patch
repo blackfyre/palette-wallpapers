@@ -901,7 +901,7 @@ index 9e97055..0c7bb30 100644
  [workspace]
  members = ["config"]
 diff --git a/src/main.rs b/src/main.rs
-index d2d4d1e..edf325c 100755
+index d2d4d1e..362ee71 100755
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -7,6 +7,9 @@ mod img_source;
@@ -1003,7 +1003,16 @@ index d2d4d1e..edf325c 100755
          }
      }
  }
-@@ -746,6 +771,7 @@ impl OutputHandler for CosmicBg {
+@@ -607,6 +632,8 @@ impl CompositorHandler for CosmicBg {
+         surface: &wl_surface::WlSurface,
+         time: u32,
+     ) {
++        self.g1_frame_done(surface);
++
+         let Some(wallpaper_index) = self
+             .wallpapers
+             .iter()
+@@ -746,6 +773,7 @@ impl OutputHandler for CosmicBg {
          _qh: &QueueHandle<Self>,
          output: wl_output::WlOutput,
      ) {
@@ -1011,7 +1020,7 @@ index d2d4d1e..edf325c 100755
          self.active_outputs.retain(|o| o != &output);
          let Some(output_info) = self.output_state.info(&output) else {
              return;
-@@ -800,6 +826,11 @@ impl LayerShellHandler for CosmicBg {
+@@ -800,6 +828,11 @@ impl LayerShellHandler for CosmicBg {
              .find(|layer| layer.surface() == dropped)
              .map(|layer| layer.wl_output.clone());
  
@@ -1023,7 +1032,7 @@ index d2d4d1e..edf325c 100755
          for wallpaper in &mut self.wallpapers {
              wallpaper.layers.retain(|layer| {
                  layer.surface() != dropped && Some(&layer.wl_output) != output.as_ref()
-@@ -851,6 +882,8 @@ impl LayerShellHandler for CosmicBg {
+@@ -851,6 +884,8 @@ impl LayerShellHandler for CosmicBg {
                  break;
              }
          }
