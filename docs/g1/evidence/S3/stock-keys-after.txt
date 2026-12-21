@@ -1,0 +1,5 @@
+8ecd33acff689db314abca7f5b39dd01c30a8704a111bdce233ec733e6ecd379  ~/.config/cosmic/com.system76.CosmicBackground.Dark/v1/all
+b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b  ~/.config/cosmic/com.system76.CosmicBackground.Dark/v1/same-on-all
+8ecd33acff689db314abca7f5b39dd01c30a8704a111bdce233ec733e6ecd379  ~/.config/cosmic/com.system76.CosmicBackground.Light/v1/all
+b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b  ~/.config/cosmic/com.system76.CosmicBackground.Light/v1/same-on-all
+50aebb04c463fca63a460eb10961d29aacb50e14d574893b3615bc64e25d8c96  ~/.config/cosmic/com.system76.CosmicBackground/v1/all

@@ -60,7 +60,7 @@ The requirements in the spec do not change. The descoped steps keep their text b
 
 | Descoped | Vendor behaviour it re-tested |
 |---|---|
-| All of S3: candidate 1 in the live session | None. Candidate 2 is the delivery route. Candidate 1 stays smoke-tested in a nested compositor only (phase 1). |
+| The rest of S3: candidate 1 in the live session | None. Candidate 2 is the delivery route. Part of S3 ran before the descope (see [Partial S3 result](#partial-s3-result-2026-12-21)). |
 | R1.2, R1.3: 10 managed and 10 native logins | Login supervision: cosmic-session starts `cosmic-bg` by name through `PATH`. |
 | R1.4: panel restart | launch-pad restarts. |
 | R1.5: compositor restart | Compositor restart: cosmic-session restarts the session. |
@@ -82,7 +82,20 @@ Evidence that each G1 requirement now rests on, on the single display:
 | R6. GPU presentation | Phase 1 and S2, unchanged. | – |
 | R7. Install and uninstall | S4 steps 2, 3 and 23 to 27, PATH variant only. | – |
 
-The decision record (R8, R9) must state that candidate 1 was not tested in the live session, and which items rest on vendor behaviour.
+### Partial S3 result (2026-12-21)
+
+The boss ran part of S3 on 2026-12-21, from 05:45 to 07:13 (UTC+1), before the descope. Evidence: `docs/g1/evidence/S3/`. There are no boss notes (`notes.md`), so nothing visual was recorded.
+
+- Version set: kernel `7.3.9-200.fc44.x86_64`, not the 7.3.8 of phase 1, S1 and S2. The COSMIC, Mesa and firmware packages match the matrix (`env-start.txt`, `env-end.txt`).
+- R7.1: `rpm -V cosmic-bg` exited 0, and the stock-key checksums were recorded. Pass.
+- Install (R7.2): `g1-login-check.sh S3-install` showed `processes=1 exe=~/.local/bin/cosmic-bg` twice.
+- R1.2 for candidate 1: 5 of 5 logins with DP-1 managed had one owner. Every check showed `processes=1 exe=~/.local/bin/cosmic-bg` twice. The journal shows 7 cosmic-session starts in total: the install login, 5 managed logins and the uninstall login. Checks `S3-managed-5` to `S3-managed-10` ran within 81 s (07:09:32 to 07:10:53) in the same session, with the same candidate process (pid 175844), so they count as one login, not six.
+- The candidate logs: 6 starts, one per login with the candidate installed. Each start has one `layer_created` on `Layer::Background`, namespace `wallpaper`, and `seat_bound: false` (R1.1, R4.3). Each managed start called `show_on_lock` with `show: false`. No error-like events.
+- R7.3: after the uninstall, `g1-login-check.sh S3-uninstalled` showed `processes=1 exe=/usr/bin/cosmic-bg` twice. `rpm -V cosmic-bg` exited 0. The stock-key checksums match the ones from before the install. Pass.
+- Not run: R1.3 to R1.7, R3, R4.2, R4.4 and R5 for candidate 1.
+- The stock-key files had the home directory replaced with `~` before the commit (rule 6). The other files are unchanged copies.
+
+The decision record (R8, R9) must state that candidate 1 was tested in the live session only in this partial S3, and which items rest on vendor behaviour.
 
 The second-display steps in section D still repeat descoped single-display steps (R1.9 repeats R1.4 to R1.7). The 2026-12-21 decision covers S3 and S4 only, so section D needs a boss decision before S5.
 
@@ -95,7 +108,7 @@ The second-display steps in section D still repeat descoped single-display steps
 | 3 | Candidate builds and nested smoke tests | [agent] | Nested cosmic-comp with temporary configuration | Done 2026-12-20 (phase 1) |
 | 4 | A.2 | [boss runs] | Session S1 | Done 2026-12-20 |
 | 5 | R6.8, R6.1 visual check, R5.1 | [boss runs] | Session S2 | Done 2026-12-20 |
-| 6 | R1, R2.2, R3, R4.2 to R4.4, R5.2 to R5.5, R7 for candidate 1 | [boss runs] [permission P2, P3, P6, P8] | Session S3 | Removed 2026-12-21 (boss) |
+| 6 | R1, R2.2, R3, R4.2 to R4.4, R5.2 to R5.5, R7 for candidate 1 | [boss runs] [permission P2, P3, P6, P8] | Session S3 | Partly run, then removed 2026-12-21 (boss): R7.1, R1.2 (5 logins), R7.3 |
 | 7 | R1.1, R1.7 (`device-lost` only), R2.2, R3.1 to R3.5, R4.3 (log only), R5.2 to R5.5, R7.1 to R7.3 for candidate 2 | [boss runs] [permission P2, P4, P8] | Session S4 | Open |
 | 8 | All steps marked [deferred: second display] | [deferred: second display] [boss runs] | Session S5 | Deferred |
 | 9 | R8, R9 | [agent] | Decision record | Open |
@@ -108,7 +121,7 @@ The times are estimates for the boss at the desk. They assume an agent built the
 |---|---|---|
 | S1 | A.2: read the firmware versions and the default kernel with sudo | 5 minutes |
 | S2 | R6.1 visual check, R6.6 frame-callback timing, R6.8 cable unplug and replug, R5.1 lock and unlock, all with the probe running | 20 minutes |
-| S3 | Removed by the boss on 2026-12-21. Candidate 1 does not run in the live session. | – |
+| S3 | Partly run on 2026-12-21 before the boss removed it: install, R1.2 for candidate 1 at 5 of 5 managed logins, R7.1 and R7.3 clean, no boss notes. See [Partial S3 result](#partial-s3-result-2026-12-21). | about 90 minutes, as run |
 | S4 | Candidate 2: install, one login with an owner check, native and managed switching, one native settings edit and a light/dark switch while managed, lock, one suspend, one injected device loss, uninstall | about 35 minutes |
 | S5 | All deferred second-display steps for the remaining candidates, and the R6 second-display steps | 60 to 90 minutes, depending on the number of candidates left |
 
