@@ -25,6 +25,7 @@ Inputs: `docs/g1/compatibility-matrix.md` (version set), `docs/g1/ownership-cand
 6. Do not store personal paths, hardware serial numbers or artwork in evidence files (handover §5). `g1-collect.sh` replaces the home directory, the user name and the host name. Use the test pattern only.
 7. If a step leaves the desktop without a background or with a stuck surface, stop the run and use the step's undo.
 8. `cosmic-randr mode … --test` applied the change on this system in phase 1 (`docs/g1/phase1-report.md`, finding F1). Treat `--test` as an apply. Every display change has the restore command as its undo.
+9. Before any stock-key checksum (R3.1, R3.5, R7.1, R7.3, R7.6), stop `palette-wallpapers.service`, or record `systemctl --user is-active palette-wallpapers.service` with the checksums. The service writes these keys (`s4-report.md`, F13).
 
 ## Test artefacts
 
