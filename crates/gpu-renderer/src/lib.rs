@@ -14,6 +14,7 @@ mod block;
 mod context;
 mod probe;
 mod scene;
+mod shader;
 pub mod uploads;
 
 pub use context::{GpuContext, OUTPUT_FORMAT};

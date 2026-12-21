@@ -164,3 +164,21 @@ fn initialise(options: ProbeOptions<'_>) -> Result<GpuContext, InitError> {
     let (_, adapter) = hardware.swap_remove(0);
     GpuContext::new(&adapter)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn software_adapters_are_never_ranked() {
+        assert_eq!(rank(wgpu::DeviceType::Cpu), None);
+        let order = [
+            wgpu::DeviceType::DiscreteGpu,
+            wgpu::DeviceType::IntegratedGpu,
+            wgpu::DeviceType::VirtualGpu,
+            wgpu::DeviceType::Other,
+        ]
+        .map(rank);
+        assert!(order.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+}

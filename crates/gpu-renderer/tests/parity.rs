@@ -190,3 +190,48 @@ fn rotated_output_at_scale_one_and_a_half_matches_its_geometry_fixture() {
     );
     assert!(worst <= TOLERANCE, "largest difference {worst}");
 }
+
+#[test]
+fn sixteen_layers_of_every_kind_composite_in_one_pass() {
+    let Some(context) = gpu() else { return };
+    // The manifest maximum of 16 layers, cycling through every layer kind with
+    // offsets that leave layers partly off the canvas and translucent.
+    let folder = repository().join("scenes/starter/harbour-dusk");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(folder.join("scene.json")).unwrap()).unwrap();
+    let base = manifest["layers"].as_array().unwrap().clone();
+    let layers: Vec<serde_json::Value> = (0..16)
+        .map(|index| {
+            let mut layer = base[index % base.len()].clone();
+            layer["id"] = format!("layer-{index}").into();
+            layer["x"] = (i64::from(index as i32 * 23 % 97) - 40).into();
+            layer["y"] = (i64::from(index as i32 * 41 % 89) - 30).into();
+            layer["opacity"] = (0.4 + 0.035 * index as f64).into();
+            layer
+        })
+        .collect();
+    manifest["layers"] = layers.into();
+    let manifest =
+        scene_core::validate_manifest_bytes(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let files: BTreeMap<String, Vec<u8>> = ["sky.png", "hills.png", "water.png", "boat.png"]
+        .into_iter()
+        .map(|name| (name.to_owned(), fs::read(folder.join(name)).unwrap()))
+        .collect();
+    let load = || {
+        scene_core::SceneRenderer::from_files(
+            &manifest,
+            &files,
+            scene_core::RenderLimits::default(),
+        )
+        .unwrap()
+    };
+    let mut scene = GpuScene::prepare(context.clone(), load()).unwrap();
+    let mut cpu = load();
+    for t in [0, 1_300, 4_600] {
+        let t = SceneTime::from_millis(t);
+        let gpu = scene.render_frame(t, RenderTarget::Native).unwrap();
+        let reference = cpu.render(t, RenderTarget::Native);
+        let worst = max_difference(&gpu, &reference).unwrap();
+        assert!(worst <= TOLERANCE, "{t:?}: largest difference {worst}");
+    }
+}

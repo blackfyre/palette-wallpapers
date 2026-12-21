@@ -11,8 +11,9 @@
 //! - an APNG layer is a streamed texture of its composed canvas, uploaded when
 //!   the presented frame changes.
 //!
-//! Layers composite back to front into a linear-light `f32` target at canvas
-//! size, one pass per layer. One output pass then maps every output pixel to
+//! Layers composite back to front into one linear-light `f32` target at canvas
+//! size, in one pass generated for the scene's layers. One output pass then
+//! maps every output pixel to
 //! the scene with the reference renderer's exact pixel mapping, samples
 //! (nearest, or bilinear in linear light), fills margins with the background
 //! and quantises to sRGB once, into an ordinary [`OUTPUT_FORMAT`] colour buffer.
@@ -25,10 +26,15 @@ use scene_core::manifest::Sampling;
 use scene_core::{Frame, LayerSource, Placement, RenderTarget, SceneRenderer, SceneTime};
 use wgpu::util::DeviceExt;
 
-use crate::context::{GpuContext, LINEAR_FORMAT, OUTPUT_FORMAT, f32_bytes};
+use crate::block::block_on;
+use crate::context::{
+    FLOAT, GpuContext, LINEAR_FORMAT, OUTPUT_FORMAT, UINT, buffer_entry, f32_bytes,
+    render_pipeline, texture_entry,
+};
+use crate::shader::{self, Kind};
 use crate::uploads::{Upload, UploadCounters, UploadPlan};
 
-/// Why a scene or output cannot be prepared on this device.
+/// Why preparing or rendering failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GpuError {
     /// A texture would exceed the adapter's 2D texture dimension limit.
@@ -40,7 +46,19 @@ pub enum GpuError {
         /// The adapter's `max_texture_dimension_2d`.
         limit: u32,
     },
-    /// The device did not complete a read-back, for example because it was lost.
+    /// The scene's layers need more sampled textures in one pass than the
+    /// adapter allows.
+    TooManyTextures {
+        /// Textures needed.
+        needed: u32,
+        /// The adapter's `max_sampled_textures_per_shader_stage`.
+        limit: u32,
+    },
+    /// The device ran out of memory while creating resources.
+    OutOfMemory,
+    /// The device is lost or reported an error; nothing was rendered.
+    Device,
+    /// The device did not complete a read-back.
     ReadBack,
 }
 
@@ -55,6 +73,12 @@ impl std::fmt::Display for GpuError {
                 f,
                 "{width} × {height} exceeds the adapter texture limit {limit}"
             ),
+            GpuError::TooManyTextures { needed, limit } => write!(
+                f,
+                "{needed} layer textures exceed the adapter limit of {limit} per pass"
+            ),
+            GpuError::OutOfMemory => f.write_str("the GPU ran out of memory"),
+            GpuError::Device => f.write_str("the GPU device is lost or reported an error"),
             GpuError::ReadBack => f.write_str("the device did not complete a read-back"),
         }
     }
@@ -66,14 +90,6 @@ enum LayerTextures {
     Image,
     Indexed { palette: wgpu::Texture },
     Apng { canvas: wgpu::Texture },
-}
-
-struct GpuLayer {
-    textures: LayerTextures,
-    /// Group 2: the layer's own textures.
-    source: wgpu::BindGroup,
-    /// Group 1 reading intermediate 0 and intermediate 1.
-    pass: [wgpu::BindGroup; 2],
 }
 
 struct OutputTarget {
@@ -98,8 +114,10 @@ pub struct RenderedFrame {
 pub struct GpuScene {
     context: Arc<GpuContext>,
     renderer: SceneRenderer,
-    layers: Vec<GpuLayer>,
-    intermediate: [wgpu::TextureView; 2],
+    layers: Vec<LayerTextures>,
+    composite_pipeline: wgpu::RenderPipeline,
+    composite: wgpu::BindGroup,
+    intermediate: wgpu::TextureView,
     plan: UploadPlan,
     uploads: UploadCounters,
     output: Option<OutputTarget>,
@@ -173,79 +191,83 @@ impl GpuScene {
         for layer in renderer.layers() {
             check(layer.width, layer.height)?;
         }
+        let kinds: Vec<Kind> = renderer
+            .layers()
+            .map(|layer| match layer.source {
+                LayerSource::Image(_) => Kind::Image,
+                LayerSource::Indexed { .. } => Kind::Indexed,
+                LayerSource::Apng { .. } => Kind::Apng,
+            })
+            .collect();
+        let needed: u32 = kinds.iter().map(|kind| kind.textures()).sum();
+        let texture_limit = context.limits().max_sampled_textures_per_shader_stage;
+        if needed > texture_limit {
+            return Err(GpuError::TooManyTextures {
+                needed,
+                limit: texture_limit,
+            });
+        }
+        if context.is_lost() {
+            return Err(GpuError::Device);
+        }
         let device = &context.device;
+        let errors = context.error_count();
+        let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let mut uploads = UploadCounters::default();
 
-        let intermediate = [0, 1].map(|index| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(if index == 0 {
-                        "intermediate 0"
-                    } else {
-                        "intermediate 1"
-                    }),
-                    size: wgpu::Extent3d {
-                        width,
-                        height,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: LINEAR_FORMAT,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                })
-                .create_view(&wgpu::TextureViewDescriptor::default())
-        });
+        let intermediate = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("composite"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: LINEAR_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut layers = Vec::with_capacity(renderer.layers().len());
+        let texture = |label, size, format| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        };
+        let mut layers = Vec::with_capacity(kinds.len());
+        // The views bound to the composite pass, in binding order after the uniform.
+        let mut views = Vec::new();
+        let mut uniform = f32_bytes({
+            let background = renderer.background();
+            [background.r, background.g, background.b, 1.0]
+        });
         for view in renderer.layers() {
             let size = wgpu::Extent3d {
                 width: view.width,
                 height: view.height,
                 depth_or_array_layers: 1,
             };
-            let texture = |label, size, format| {
-                device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size,
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                    view_formats: &[],
-                })
-            };
-            let bind = |layout, textures: &[&wgpu::Texture]| {
-                let views: Vec<wgpu::TextureView> = textures
-                    .iter()
-                    .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
-                    .collect();
-                let entries: Vec<wgpu::BindGroupEntry> = views
-                    .iter()
-                    .enumerate()
-                    .map(|(binding, view)| wgpu::BindGroupEntry {
-                        binding: binding as u32,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    })
-                    .collect();
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: None,
-                    layout,
-                    entries: &entries,
-                })
-            };
-            let (textures, source) = match view.source {
+            let default_view =
+                |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
+            let textures = match view.source {
                 LayerSource::Image(image) => {
                     let t = texture("image", size, wgpu::TextureFormat::Rgba8Uint);
                     write(&context, &t, &image.pixels, 4);
                     uploads.image_textures += 1;
                     uploads.bytes += image.pixels.len() as u64;
-                    let source = bind(&context.image_layout, &[&t]);
-                    (LayerTextures::Image, source)
+                    views.push(default_view(&t));
+                    LayerTextures::Image
                 }
                 LayerSource::Indexed { indices, .. } => {
                     let t = texture("indices", size, wgpu::TextureFormat::R8Uint);
@@ -261,56 +283,93 @@ impl GpuScene {
                         },
                         LINEAR_FORMAT,
                     );
-                    let source = bind(&context.indexed_layout, &[&t, &palette]);
-                    (LayerTextures::Indexed { palette }, source)
+                    views.push(default_view(&t));
+                    views.push(default_view(&palette));
+                    LayerTextures::Indexed { palette }
                 }
                 LayerSource::Apng { .. } => {
                     let canvas = texture("apng canvas", size, LINEAR_FORMAT);
-                    let source = bind(&context.apng_layout, &[&canvas]);
-                    (LayerTextures::Apng { canvas }, source)
+                    views.push(default_view(&canvas));
+                    LayerTextures::Apng { canvas }
                 }
             };
-            let mut uniform = Vec::with_capacity(32);
-            // Positions are validated to i32 range; offsets of layers prepared
-            // by the scene core always fit.
+            // Positions come from validated manifests (i32), so they fit.
             let x = i32::try_from(view.x).unwrap_or(i32::MAX);
             let y = i32::try_from(view.y).unwrap_or(i32::MAX);
+            let start = uniform.len();
             for value in [x, y, view.width as i32, view.height as i32] {
                 uniform.extend_from_slice(&value.to_le_bytes());
             }
             uniform.extend(f32_bytes([view.opacity, 0.0, 0.0, 0.0]));
-            let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("layer"),
-                contents: &uniform,
-                usage: wgpu::BufferUsages::UNIFORM,
+            debug_assert_eq!(uniform.len() - start, shader::LAYER_STRIDE);
+            layers.push(textures);
+        }
+        if layers.is_empty() {
+            // The uniform array has at least one entry.
+            uniform.resize(16 + shader::LAYER_STRIDE, 0);
+        }
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("composite"),
+            contents: &uniform,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let mut entries = vec![buffer_entry(0, wgpu::BufferBindingType::Uniform)];
+        let mut binding = 1;
+        for kind in &kinds {
+            match kind {
+                Kind::Image => entries.push(texture_entry(binding, UINT)),
+                Kind::Indexed => {
+                    entries.push(texture_entry(binding, UINT));
+                    entries.push(texture_entry(binding + 1, FLOAT));
+                }
+                Kind::Apng => entries.push(texture_entry(binding, FLOAT)),
+            }
+            binding += kind.textures();
+        }
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("composite"),
+            entries: &entries,
+        });
+        let mut bind_entries = vec![wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform.as_entire_binding(),
+        }];
+        for (index, view) in views.iter().enumerate() {
+            bind_entries.push(wgpu::BindGroupEntry {
+                binding: index as u32 + 1,
+                resource: wgpu::BindingResource::TextureView(view),
             });
-            let pass = [0, 1].map(|input: usize| {
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("layer pass"),
-                    layout: &context.layer_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&intermediate[input]),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: uniform.as_entire_binding(),
-                        },
-                    ],
-                })
-            });
-            layers.push(GpuLayer {
-                textures,
-                source,
-                pass,
-            });
+        }
+        let composite = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("composite"),
+            layout: &layout,
+            entries: &bind_entries,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("composite"),
+            source: wgpu::ShaderSource::Wgsl(shader::composite_source(&kinds).into()),
+        });
+        let composite_pipeline = render_pipeline(
+            device,
+            &module,
+            "composite",
+            "fs_composite",
+            &[&context.tables_layout, &layout],
+            LINEAR_FORMAT,
+        );
+        if block_on(scope.pop()).is_some() {
+            return Err(GpuError::OutOfMemory);
+        }
+        if context.error_count() != errors {
+            return Err(GpuError::Device);
         }
         let plan = UploadPlan::new(&renderer);
         Ok(GpuScene {
             context,
             renderer,
             layers,
+            composite_pipeline,
+            composite,
             intermediate,
             plan,
             uploads,
@@ -340,36 +399,28 @@ impl GpuScene {
         t: SceneTime,
         target: RenderTarget,
     ) -> Result<RenderedFrame, GpuError> {
+        if self.context.is_lost() {
+            return Err(GpuError::Device);
+        }
+        let errors = self.context.error_count();
+        let placement = self.renderer.placement(target);
+        self.ensure_output(placement)?;
         let degraded = self.renderer.advance(t);
         for upload in self.plan.plan(&self.renderer) {
             self.upload(upload);
         }
-        let placement = self.renderer.placement(target);
-        self.ensure_output(placement)?;
         let context = Arc::clone(&self.context);
         let mut encoder = context
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        let background = self.renderer.background();
-        clear(&mut encoder, &self.intermediate[0], background);
-        let mut input = 0;
-        for layer in &self.layers {
-            let pipeline = match layer.textures {
-                LayerTextures::Image => &context.image_pipeline,
-                LayerTextures::Indexed { .. } => &context.indexed_pipeline,
-                LayerTextures::Apng { .. } => &context.apng_pipeline,
-            };
-            let mut pass = begin(&mut encoder, &self.intermediate[1 - input], "layer");
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &context.tables, &[]);
-            pass.set_bind_group(1, &layer.pass[input], &[]);
-            pass.set_bind_group(2, &layer.source, &[]);
-            pass.draw(0..3, 0..1);
-            drop(pass);
-            input = 1 - input;
-        }
+        let mut pass = begin(&mut encoder, &self.intermediate, "composite");
+        pass.set_pipeline(&self.composite_pipeline);
+        pass.set_bind_group(0, &context.tables, &[]);
+        pass.set_bind_group(1, &self.composite, &[]);
+        pass.draw(0..3, 0..1);
+        drop(pass);
         let output = self.output.as_ref().expect("ensured above");
         let mut pass = begin(&mut encoder, &output.view, "output");
         pass.set_pipeline(&context.output_pipeline);
@@ -378,6 +429,9 @@ impl GpuScene {
         pass.draw(0..3, 0..1);
         drop(pass);
         context.queue.submit([encoder.finish()]);
+        if context.is_lost() || context.error_count() != errors {
+            return Err(GpuError::Device);
+        }
         let frame = RenderedFrame {
             width: placement.output.width,
             height: placement.output.height,
@@ -410,7 +464,7 @@ impl GpuScene {
                     .expect("planned from these layers"),
             ),
         };
-        match (&self.layers[layer].textures, view.source) {
+        match (&self.layers[layer], view.source) {
             (LayerTextures::Indexed { palette }, LayerSource::Indexed { evaluated, .. }) => {
                 let mut entries = evaluated.to_vec();
                 entries.truncate(256);
@@ -448,6 +502,7 @@ impl GpuScene {
             });
         }
         let device = &self.context.device;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let reuse = self
             .output
             .take()
@@ -501,7 +556,7 @@ impl GpuScene {
             contents: &uniform,
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let scene = &self.intermediate[self.layers.len() % 2];
+        let scene = &self.intermediate;
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("output"),
             layout: &self.context.output_layout,
@@ -524,6 +579,9 @@ impl GpuScene {
                 },
             ],
         });
+        if block_on(scope.pop()).is_some() {
+            return Err(GpuError::OutOfMemory);
+        }
         self.output = Some(OutputTarget {
             placement,
             texture,
@@ -575,37 +633,6 @@ fn begin<'e>(
         occlusion_query_set: None,
         multiview_mask: None,
     })
-}
-
-/// Clears `view` to the opaque background in linear light. The f32 values
-/// round-trip exactly through the f64 clear colour.
-fn clear(
-    encoder: &mut wgpu::CommandEncoder,
-    view: &wgpu::TextureView,
-    background: scene_core::colour::Linear,
-) {
-    let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("background"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color {
-                    r: f64::from(background.r),
-                    g: f64::from(background.g),
-                    b: f64::from(background.b),
-                    a: 1.0,
-                }),
-                store: wgpu::StoreOp::Store,
-            },
-        })],
-        depth_stencil_attachment: None,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
-    });
-    drop(pass);
 }
 
 /// Copies an [`OUTPUT_FORMAT`] texture to the CPU, removing row padding.
