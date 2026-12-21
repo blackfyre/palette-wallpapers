@@ -38,6 +38,24 @@ Paused, static, disconnected, locked, sleeping, suspended or temporarily unmappe
 - **WHEN** an output is temporarily unmapped
 - **THEN** it produces no frames
 
+### Requirement: Locked and hidden detection
+The scheduler SHALL treat an output as hidden, and therefore locked for the idle rules, when the compositor does not answer the frame callback of its last presented frame within a hidden threshold. The threshold SHALL lie above one refresh cycle and below the compositor's 995 ms callback throttle for surfaces that are not rendered (COSMIC 1.12), with a default of 250 ms. Verified by G6. Source: G1 finding F10 (`docs/g1/s4-report.md`), PR 52 evidence.
+
+#### Scenario: Session locked
+- **WHEN** the session locks and the compositor withholds frame callbacks for the output's Background layer surface
+- **THEN** after the hidden threshold the output presents no frames and its scheduled redraw counter does not increase
+
+#### Scenario: Visible surface
+- **WHEN** the compositor answers each frame callback on the next refresh
+- **THEN** the output never counts as hidden
+
+### Requirement: Hidden output scene time
+While an output is hidden, it SHALL present no frames, SHALL commit only empty frame requests to learn when it is shown again, and SHALL stop its scene time. When a frame request is answered within the hidden threshold, the output SHALL resume from the scene time at which it stopped, without catch-up and without replaying missed frames. Verified by G6. Source: `docs/g1/decision.md` recommendation 1, PR 52 evidence.
+
+#### Scenario: Session unlocked
+- **WHEN** the output was hidden at scene time 12,000 ms for 60 seconds and a frame request is then answered within the threshold
+- **THEN** scene time continues from 12,000 ms without a jump and no missed frames are presented
+
 ### Requirement: Visibility and reduced-motion signals
 Reliable occlusion signals MAY suspend playback; when occlusion or reduced-motion signals are unsupported the capability state SHALL be published, and when reliable reduced motion is enabled a static t=0 poster SHALL show while the requested mode and frozen phase are preserved and resumed when the preference is disabled. Verified by G5 and G6. Source: handover FR-03.
 
