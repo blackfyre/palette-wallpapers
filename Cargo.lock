@@ -2017,6 +2017,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpu-renderer"
+version = "0.0.0"
+dependencies = [
+ "png 0.18.1",
+ "scene-core",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
 name = "guillotiere"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

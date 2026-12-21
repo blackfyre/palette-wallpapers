@@ -28,4 +28,8 @@ Each `expected/<package>/checkpoints.json` lists render checkpoints for the CPU 
 PALETTE_BLESS_GOLDENS=1 cargo test -p scene-core --test starter_scenes
 ```
 
-The target-hardware part of G11 (rendering these packages on the GPU backend) belongs to `add-gpu-renderer`.
+`cargo test -p gpu-renderer --test parity` renders the same checkpoints on the GPU backend and compares them with these goldens within each checkpoint's tolerance (the target-hardware part of G11, change `add-gpu-renderer`). CI has no GPU, so the GPU tests skip there. Run them on the target hardware with `PALETTE_REQUIRE_GPU=1`, which turns a missing hardware adapter into a failure:
+
+```sh
+PALETTE_REQUIRE_GPU=1 cargo test -p gpu-renderer
+```
