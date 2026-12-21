@@ -140,6 +140,12 @@ fn rank(device_type: wgpu::DeviceType) -> Option<u8> {
 fn initialise(options: ProbeOptions<'_>) -> Result<GpuContext, InitError> {
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
         backends: options.backends,
+        // No debug or validation flags, also in debug builds: with them wgpu
+        // names every Vulkan object through VK_EXT_debug_utils, and the Vulkan
+        // loader crashed in SetDebugUtilsObjectNameEXT (SIGSEGV in
+        // loader_get_icd_and_device) while several devices were in use on
+        // different threads. WGPU_DEBUG and WGPU_VALIDATION still enable them.
+        flags: wgpu::InstanceFlags::empty().with_env(),
         ..wgpu::InstanceDescriptor::default()
     });
     let adapters = block_on(instance.enumerate_adapters(options.backends));
