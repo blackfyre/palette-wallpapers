@@ -198,6 +198,13 @@ impl GpuContext {
     pub fn error_count(&self) -> u64 {
         self.errors.load(Ordering::Acquire)
     }
+
+    /// Destroys the device as a real loss would, for fault-injection tests.
+    /// Every later preparation or render on this context fails.
+    pub fn simulate_device_loss(&self) {
+        self.device.destroy();
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+    }
 }
 
 /// A full-screen render pipeline with one colour target and no blending.

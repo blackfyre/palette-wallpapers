@@ -31,29 +31,16 @@ use crate::context::{
     FLOAT, GpuContext, LINEAR_FORMAT, OUTPUT_FORMAT, UINT, buffer_entry, f32_bytes,
     render_pipeline, texture_entry,
 };
+use crate::ledger::{Ledger, LimitExceeded, Owner, Pool, Reservation, Retention};
 use crate::shader::{self, Kind};
 use crate::uploads::{Upload, UploadCounters, UploadPlan};
 
 /// Why preparing or rendering failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GpuError {
-    /// A texture would exceed the adapter's 2D texture dimension limit.
-    ExceedsAdapterLimits {
-        /// The requested width.
-        width: u32,
-        /// The requested height.
-        height: u32,
-        /// The adapter's `max_texture_dimension_2d`.
-        limit: u32,
-    },
-    /// The scene's layers need more sampled textures in one pass than the
-    /// adapter allows.
-    TooManyTextures {
-        /// Textures needed.
-        needed: u32,
-        /// The adapter's `max_sampled_textures_per_shader_stage`.
-        limit: u32,
-    },
+    /// A budget or an adapter limit refused the request (`ResourceLimit`).
+    /// Nothing was allocated for it.
+    ResourceLimit(LimitExceeded),
     /// The device ran out of memory while creating resources.
     OutOfMemory,
     /// The device is lost or reported an error; nothing was rendered.
@@ -62,21 +49,18 @@ pub enum GpuError {
     ReadBack,
 }
 
+impl GpuError {
+    /// Whether this failure is a resource limit: a budget, an adapter limit
+    /// or device memory. Such a failure is reported as `ResourceLimit`.
+    pub fn is_resource_limit(&self) -> bool {
+        matches!(self, GpuError::ResourceLimit(_) | GpuError::OutOfMemory)
+    }
+}
+
 impl std::fmt::Display for GpuError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            GpuError::ExceedsAdapterLimits {
-                width,
-                height,
-                limit,
-            } => write!(
-                f,
-                "{width} × {height} exceeds the adapter texture limit {limit}"
-            ),
-            GpuError::TooManyTextures { needed, limit } => write!(
-                f,
-                "{needed} layer textures exceed the adapter limit of {limit} per pass"
-            ),
+            GpuError::ResourceLimit(limit) => write!(f, "resource limit: {limit}"),
             GpuError::OutOfMemory => f.write_str("the GPU ran out of memory"),
             GpuError::Device => f.write_str("the GPU device is lost or reported an error"),
             GpuError::ReadBack => f.write_str("the device did not complete a read-back"),
@@ -86,6 +70,22 @@ impl std::fmt::Display for GpuError {
 
 impl std::error::Error for GpuError {}
 
+/// A failed preparation. The CPU-side scene is returned so that the caller
+/// keeps it, for example as the poster fallback.
+#[derive(Debug)]
+pub struct PrepareFailure {
+    /// Why preparation failed.
+    pub error: GpuError,
+    /// The scene that was to be prepared.
+    pub renderer: SceneRenderer,
+}
+
+impl From<LimitExceeded> for GpuError {
+    fn from(limit: LimitExceeded) -> Self {
+        GpuError::ResourceLimit(limit)
+    }
+}
+
 enum LayerTextures {
     Image,
     Indexed { palette: wgpu::Texture },
@@ -94,6 +94,7 @@ enum LayerTextures {
 
 struct OutputTarget {
     placement: Placement,
+    _reservation: Reservation,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     bind: wgpu::BindGroup,
@@ -114,6 +115,10 @@ pub struct RenderedFrame {
 pub struct GpuScene {
     context: Arc<GpuContext>,
     renderer: SceneRenderer,
+    ledger: Ledger,
+    owner: Owner,
+    _assets: Reservation,
+    _intermediate: Reservation,
     layers: Vec<LayerTextures>,
     composite_pipeline: wgpu::RenderPipeline,
     composite: wgpu::BindGroup,
@@ -122,6 +127,44 @@ pub struct GpuScene {
     uploads: UploadCounters,
     output: Option<OutputTarget>,
     last: Option<RenderedFrame>,
+}
+
+/// Device resources of a scene whose preparation succeeded.
+struct Prepared {
+    assets: Reservation,
+    intermediate_charge: Reservation,
+    layers: Vec<LayerTextures>,
+    composite_pipeline: wgpu::RenderPipeline,
+    composite: wgpu::BindGroup,
+    intermediate: wgpu::TextureView,
+    uploads: UploadCounters,
+}
+
+impl Prepared {
+    fn into_scene(
+        self,
+        context: Arc<GpuContext>,
+        renderer: SceneRenderer,
+        ledger: &Ledger,
+        owner: Owner,
+    ) -> GpuScene {
+        GpuScene {
+            context,
+            plan: UploadPlan::new(&renderer),
+            renderer,
+            ledger: ledger.clone(),
+            owner,
+            _assets: self.assets,
+            _intermediate: self.intermediate_charge,
+            layers: self.layers,
+            composite_pipeline: self.composite_pipeline,
+            composite: self.composite,
+            intermediate: self.intermediate,
+            uploads: self.uploads,
+            output: None,
+            last: None,
+        }
+    }
 }
 
 /// One output column or row, as the shader's `Axis`.
@@ -163,33 +206,82 @@ fn axis(p: u32, origin: i64, extent: u64, scene: u32) -> Option<(i64, f64)> {
     Some((nearest, continuous))
 }
 
+/// Prepared-asset bytes of `renderer` on the CPU and the GPU together: the
+/// scene core's prepared bytes (decoded layers, APNG frames, compositions and
+/// checkpoints) plus each layer's device textures by format.
+pub fn asset_bytes(renderer: &SceneRenderer) -> u64 {
+    let gpu: u64 = renderer
+        .layers()
+        .map(|layer| {
+            let pixels = u64::from(layer.width) * u64::from(layer.height);
+            match layer.source {
+                LayerSource::Image(_) => pixels * 4,
+                LayerSource::Indexed { .. } => pixels + PALETTE_BYTES,
+                LayerSource::Apng { .. } => pixels * 16,
+            }
+        })
+        .sum();
+    renderer.prepared_bytes().saturating_add(gpu)
+}
+
+/// Bytes of one palette texture: 256 entries of four `f32`.
+const PALETTE_BYTES: u64 = 256 * 16;
+
+/// Render-target bytes of the linear composite target at canvas size.
+pub fn intermediate_bytes(width: u32, height: u32) -> u64 {
+    u64::from(width) * u64::from(height) * 16
+}
+
+/// Render-target bytes of `buffers` output buffers of `width × height`.
+pub fn output_bytes(width: u32, height: u32, buffers: u32) -> u64 {
+    u64::from(width) * u64::from(height) * 4 * u64::from(buffers)
+}
+
+fn check_dimensions(context: &GpuContext, width: u32, height: u32) -> Result<(), LimitExceeded> {
+    let limit = context.limits().max_texture_dimension_2d;
+    if width > limit || height > limit {
+        return Err(LimitExceeded::AdapterLimit {
+            width,
+            height,
+            limit,
+        });
+    }
+    Ok(())
+}
+
 fn premul_bytes(colours: &[Premul]) -> Vec<u8> {
     f32_bytes(colours.iter().flat_map(|c| [c.r, c.g, c.b, c.a]))
 }
 
 impl GpuScene {
-    /// Prepares `renderer` on `context`: creates and uploads every static
-    /// texture once. Palettes and APNG frames upload on the first render.
+    /// Prepares `renderer` on `context` for `owner`, charging `ledger` first:
+    /// the prepared assets against the per-scene and aggregate budgets, and the
+    /// composite target against the render-target budget. A refusal returns
+    /// `ResourceLimit` before any device resource is created. Every static
+    /// texture is then created and uploaded once; palettes and APNG frames
+    /// upload on the first render.
     pub fn prepare(
         context: Arc<GpuContext>,
         renderer: SceneRenderer,
-    ) -> Result<GpuScene, GpuError> {
-        let limit = context.limits().max_texture_dimension_2d;
-        let check = |width: u32, height: u32| {
-            if width > limit || height > limit {
-                Err(GpuError::ExceedsAdapterLimits {
-                    width,
-                    height,
-                    limit,
-                })
-            } else {
-                Ok(())
-            }
-        };
+        ledger: &Ledger,
+        owner: Owner,
+    ) -> Result<GpuScene, PrepareFailure> {
+        match GpuScene::prepare_resources(&context, &renderer, ledger, &owner) {
+            Ok(resources) => Ok(resources.into_scene(context, renderer, ledger, owner)),
+            Err(error) => Err(PrepareFailure { error, renderer }),
+        }
+    }
+
+    fn prepare_resources(
+        context: &Arc<GpuContext>,
+        renderer: &SceneRenderer,
+        ledger: &Ledger,
+        owner: &Owner,
+    ) -> Result<Prepared, GpuError> {
         let (width, height) = (renderer.width(), renderer.height());
-        check(width, height)?;
+        check_dimensions(context, width, height)?;
         for layer in renderer.layers() {
-            check(layer.width, layer.height)?;
+            check_dimensions(context, layer.width, layer.height)?;
         }
         let kinds: Vec<Kind> = renderer
             .layers()
@@ -202,14 +294,27 @@ impl GpuScene {
         let needed: u32 = kinds.iter().map(|kind| kind.textures()).sum();
         let texture_limit = context.limits().max_sampled_textures_per_shader_stage;
         if needed > texture_limit {
-            return Err(GpuError::TooManyTextures {
+            return Err(LimitExceeded::AdapterTextures {
                 needed,
                 limit: texture_limit,
-            });
+            }
+            .into());
         }
         if context.is_lost() {
             return Err(GpuError::Device);
         }
+        let assets = ledger.reserve(
+            owner,
+            Pool::Assets,
+            asset_bytes(renderer),
+            Retention::Retained,
+        )?;
+        let intermediate_charge = ledger.reserve(
+            owner,
+            Pool::RenderTargets,
+            intermediate_bytes(width, height),
+            Retention::Retained,
+        )?;
         let device = &context.device;
         let errors = context.error_count();
         let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -263,7 +368,7 @@ impl GpuScene {
             let textures = match view.source {
                 LayerSource::Image(image) => {
                     let t = texture("image", size, wgpu::TextureFormat::Rgba8Uint);
-                    write(&context, &t, &image.pixels, 4);
+                    write(context, &t, &image.pixels, 4);
                     uploads.image_textures += 1;
                     uploads.bytes += image.pixels.len() as u64;
                     views.push(default_view(&t));
@@ -271,7 +376,7 @@ impl GpuScene {
                 }
                 LayerSource::Indexed { indices, .. } => {
                     let t = texture("indices", size, wgpu::TextureFormat::R8Uint);
-                    write(&context, &t, indices, 1);
+                    write(context, &t, indices, 1);
                     uploads.index_textures += 1;
                     uploads.bytes += indices.len() as u64;
                     let palette = texture(
@@ -363,24 +468,32 @@ impl GpuScene {
         if context.error_count() != errors {
             return Err(GpuError::Device);
         }
-        let plan = UploadPlan::new(&renderer);
-        Ok(GpuScene {
-            context,
-            renderer,
+        Ok(Prepared {
+            assets,
+            intermediate_charge,
             layers,
             composite_pipeline,
             composite,
             intermediate,
-            plan,
             uploads,
-            output: None,
-            last: None,
         })
     }
 
     /// The prepared CPU-side scene.
     pub fn renderer(&self) -> &SceneRenderer {
         &self.renderer
+    }
+
+    /// Releases every device resource and ledger charge and returns the
+    /// CPU-side scene, which can still render the poster fallback.
+    pub fn into_renderer(self) -> SceneRenderer {
+        self.renderer
+    }
+
+    /// Releases the output buffer and its render-target charge. The next
+    /// render allocates them again.
+    pub fn release_output(&mut self) {
+        self.output = None;
     }
 
     /// Upload counters since preparation.
@@ -493,36 +606,40 @@ impl GpuScene {
             return Ok(());
         }
         let (width, height) = (placement.output.width, placement.output.height);
-        let limit = self.context.limits().max_texture_dimension_2d;
-        if width > limit || height > limit {
-            return Err(GpuError::ExceedsAdapterLimits {
-                width,
-                height,
-                limit,
-            });
-        }
-        let device = &self.context.device;
-        let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        // Keep the buffer and its charge when only the placement changed;
+        // otherwise release them before charging the new size.
         let reuse = self
             .output
             .take()
             .filter(|output| output.placement.output == placement.output);
-        let texture = match reuse {
-            Some(output) => output.texture,
-            None => device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("output"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: OUTPUT_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            }),
+        let device = &self.context.device;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let (texture, reservation) = match reuse {
+            Some(output) => (output.texture, output._reservation),
+            None => {
+                check_dimensions(&self.context, width, height)?;
+                let reservation = self.ledger.reserve(
+                    &self.owner,
+                    Pool::RenderTargets,
+                    output_bytes(width, height, 1),
+                    Retention::Retained,
+                )?;
+                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("output"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: OUTPUT_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
+                (texture, reservation)
+            }
         };
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let dest = placement.dest;
@@ -584,6 +701,7 @@ impl GpuScene {
         }
         self.output = Some(OutputTarget {
             placement,
+            _reservation: reservation,
             texture,
             view,
             bind,

@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpu_renderer::{GpuBackend, GpuContext, ProbeOptions};
+use gpu_renderer::{GpuBackend, GpuContext, Ledger, Owner, ProbeOptions};
 use scene_core::{Frame, RenderLimits, SceneDir, SceneRenderer, standalone_manifest};
 
 pub const PACKAGES: [&str; 3] = ["lagoon-light", "drifting-lantern", "harbour-dusk"];
@@ -80,4 +80,13 @@ pub fn max_difference(a: &Frame, b: &Frame) -> Option<u8> {
             .max()
             .unwrap_or(0),
     )
+}
+
+/// A ledger with the default budgets.
+pub fn ledger() -> Ledger {
+    Ledger::new(gpu_renderer::DEFAULT_BUDGETS)
+}
+
+pub fn owner() -> Owner {
+    Owner("test".to_owned())
 }

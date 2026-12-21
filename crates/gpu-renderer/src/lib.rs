@@ -6,18 +6,34 @@
 //! - [`GpuScene`] holds a prepared scene on the device and renders it
 //!   offscreen into an ordinary sRGB colour buffer that matches the
 //!   `scene-core` CPU reference renderer.
+//! - [`Ledger`] enforces the prepared-asset and render-target budgets before
+//!   anything is allocated.
+//! - [`OutputRenderer`] replaces an output's scene only after the new one is
+//!   prepared, handles device loss with one bounded recovery
+//!   ([`RecoveryPolicy`]) and reports the [`PresentationState`].
 //!
 //! Nothing in this crate draws on a desktop. The output adapter that presents
 //! frames waits for G1 (`docs/g1/decision.md`).
 
 mod block;
 mod context;
+pub mod ledger;
+pub mod output;
+pub mod presentation;
 mod probe;
+pub mod recovery;
 mod scene;
 mod shader;
 pub mod uploads;
 
 pub use context::{GpuContext, OUTPUT_FORMAT};
+pub use ledger::{Budgets, DEFAULT_BUDGETS, Ledger, LimitExceeded, Owner};
+pub use output::{AssignError, Fallback, FrameOutcome, OutputRenderer};
+pub use presentation::{Presentation, PresentationState, PresentedKind};
 pub use probe::{AdapterSummary, Capabilities, GpuBackend, InitError, ProbeOptions};
-pub use scene::{GpuError, GpuScene, RenderedFrame};
+pub use recovery::{RecoveryDecision, RecoveryPolicy, RecoveryTrigger};
+pub use scene::{
+    GpuError, GpuScene, PrepareFailure, RenderedFrame, asset_bytes, intermediate_bytes,
+    output_bytes,
+};
 pub use uploads::{UploadCounters, UploadPlan};
