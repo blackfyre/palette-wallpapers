@@ -25,7 +25,7 @@ Tasks marked "(boss runs)" log out, log in, stop cosmic-comp or cosmic-panel, su
 - [x] 3.2 (boss runs, session S4) Verify switching between native and managed modes in both directions and one native settings edit and a light/dark switch while managed, and record the result
 - [x] 3.3 (agent, from the S4 log) Verify that the candidate binds no seat, and record the result. The boss's input check and the rotation and scale changes with the candidate were descoped on 2026-12-21. They rest on the phase-1 probe results and on cosmic-bg's stock layer surface, which candidate 2 keeps
 - [x] 3.4 (boss runs, session S4) Verify lock screen behaviour and one suspend and resume without backlog, and record the result (`docs/g1/s4-report.md`: the normal wallpaper showed behind the lock screen; no frame burst and no scene-time jump after resume; finding F10: the candidate keeps rendering while locked)
-- [ ] 3.5 (boss runs, session S4) Verify clean install and uninstall without a persistent competing layer, and record the result (PATH variant only; the package-replacement variant is not tested)
+- [x] 3.5 (boss runs, session S4) Verify clean install and uninstall without a persistent competing layer, and record the result (PATH variant only; the package-replacement variant is not tested)
 
 ## 4. Second-display checks (deferred until the boss sources a second display)
 
@@ -38,4 +38,4 @@ Tasks marked "(boss runs)" log out, log in, stop cosmic-comp or cosmic-panel, su
 
 ## 5. Decision
 
-- [ ] 5.1 Write `docs/g1/decision.md` stating pass, fail or incomplete per G1 item, the recommended mechanism or the stop decision, the remaining limitations, and the open decisions it does not settle (fork versus upstream, package ownership, name, app ID, channel), plus the MPL-2.0 per-file constraint for any reused cosmic-bg code; state G1 as incomplete while any section 4 task is open; state the package-replacement variant of candidate 2 as unverified; state that candidate 1 was tested in the live session only in the partial S3 run, and which G1 items rest on vendor behaviour after the 2026-12-21 scope decision; verify it cites the evidence files
+- [x] 5.1 Write `docs/g1/decision.md` stating pass, fail or incomplete per G1 item, the recommended mechanism or the stop decision, the remaining limitations, and the open decisions it does not settle (fork versus upstream, package ownership, name, app ID, channel), plus the MPL-2.0 per-file constraint for any reused cosmic-bg code; state G1 as incomplete while any section 4 task is open; state the package-replacement variant of candidate 2 as unverified; state that candidate 1 was tested in the live session only in the partial S3 run, and which G1 items rest on vendor behaviour after the 2026-12-21 scope decision; verify it cites the evidence files
