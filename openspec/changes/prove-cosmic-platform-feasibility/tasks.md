@@ -21,11 +21,11 @@ Tasks marked "(boss runs)" log out, log in, stop cosmic-comp or cosmic-panel, su
 ## 3. Ownership proof on real COSMIC (single display)
 
 - [x] 3.0 Build both candidates from cosmic-bg 1.12.0 with structured evidence logging and fault injection, and smoke-test them in a nested compositor without touching the live session
-- [ ] 3.1 (boss runs) For each permitted candidate, verify deterministic ownership across repeated logins, panel restart, session reconfiguration and renderer crash, and record the result
-- [ ] 3.2 (boss runs) Verify switching between native and managed modes and native settings edits while managed, and record the result
-- [ ] 3.3 (boss runs) Verify no input interception, keyboard focus or reserved space, and rotation and scale changes, and record the result
-- [ ] 3.4 (boss runs) Verify lock screen behaviour and suspend and resume without backlog, and record the result
-- [ ] 3.5 (boss runs) Verify clean install and uninstall without a persistent competing layer, and record the result (PATH variant only; the package-replacement variant is not tested)
+- [ ] 3.1 (boss runs, session S4) For candidate 2, verify ownership after one login and recovery from one injected device loss, and record the result. Candidate 1, repeated logins, panel restart, compositor restart, session reconfiguration and the other renderer crashes were descoped by the boss on 2026-12-21, because they re-test COSMIC behaviour, not our code (`docs/g1/test-plan.md`, "Scope decision of 2026-12-21")
+- [ ] 3.2 (boss runs, session S4) Verify switching between native and managed modes in both directions and one native settings edit and a light/dark switch while managed, and record the result
+- [ ] 3.3 (agent, from the S4 log) Verify that the candidate binds no seat, and record the result. The boss's input check and the rotation and scale changes with the candidate were descoped on 2026-12-21. They rest on the phase-1 probe results and on cosmic-bg's stock layer surface, which candidate 2 keeps
+- [ ] 3.4 (boss runs, session S4) Verify lock screen behaviour and one suspend and resume without backlog, and record the result
+- [ ] 3.5 (boss runs, session S4) Verify clean install and uninstall without a persistent competing layer, and record the result (PATH variant only; the package-replacement variant is not tested)
 
 ## 4. Second-display checks (deferred until the boss sources a second display)
 
@@ -38,4 +38,4 @@ Tasks marked "(boss runs)" log out, log in, stop cosmic-comp or cosmic-panel, su
 
 ## 5. Decision
 
-- [ ] 5.1 Write `docs/g1/decision.md` stating pass, fail or incomplete per G1 item, the recommended mechanism or the stop decision, the remaining limitations, and the open decisions it does not settle (fork versus upstream, package ownership, name, app ID, channel), plus the MPL-2.0 per-file constraint for any reused cosmic-bg code; state G1 as incomplete while any section 4 task is open; state the package-replacement variant of candidate 2 as unverified; verify it cites the evidence files
+- [ ] 5.1 Write `docs/g1/decision.md` stating pass, fail or incomplete per G1 item, the recommended mechanism or the stop decision, the remaining limitations, and the open decisions it does not settle (fork versus upstream, package ownership, name, app ID, channel), plus the MPL-2.0 per-file constraint for any reused cosmic-bg code; state G1 as incomplete while any section 4 task is open; state the package-replacement variant of candidate 2 as unverified; state that candidate 1 was not tested in the live session, and which G1 items rest on vendor behaviour after the 2026-12-21 scope decision; verify it cites the evidence files
