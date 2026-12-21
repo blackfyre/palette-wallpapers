@@ -2,7 +2,7 @@
 
 This plan covers every requirement in `openspec/changes/prove-cosmic-platform-feasibility/specs/platform-integration/spec.md`. Each section gives the steps, the evidence to capture and the pass and fail criteria. G1 passes only when every section passes, including every step marked [deferred: second display]. Handover §6.1 states that source inspection, the preview window or one apparently good login cannot satisfy G1.
 
-Inputs: `docs/g1/compatibility-matrix.md` (version set), `docs/g1/ownership-candidates.md` (candidates and source findings) `docs/g1/phase1-report.md` (results of the agent-run steps) and `docs/g1/s1-s2-report.md` (results of sessions S1 and S2). The boss runs the steps marked [boss runs] from `docs/g1/boss-checklist.md`.
+Inputs: `docs/g1/compatibility-matrix.md` (version set), `docs/g1/ownership-candidates.md` (candidates and source findings) `docs/g1/phase1-report.md` (results of the agent-run steps) and `docs/g1/s1-s2-report.md` (results of sessions S1 and S2). Steps marked [descoped 2026-12-21] no longer run (see [Scope decision of 2026-12-21](#scope-decision-of-2026-12-21)). The boss runs the steps marked [boss runs] from `docs/g1/boss-checklist.md`.
 
 ## Markers
 
@@ -13,12 +13,13 @@ Inputs: `docs/g1/compatibility-matrix.md` (version set), `docs/g1/ownership-cand
 | [permission Pn] | The step uses an approved request from [Permission requests](#permission-requests). The boss answered all requests on 2026-12-20 (OpenSpec task 1.4). |
 | [deferred: second display] | The step needs a second display with a scale and refresh rate different from DP-1. It runs after the boss sources one. G1 cannot pass before it runs. |
 | [single display] | The step runs now, on DP-1 alone. |
+| [descoped 2026-12-21] | The boss removed the step from the live sessions on 2026-12-21. The step text stays for reference. The requirement it tested does not change. |
 
 ## Rules for every run
 
 1. Never kill cosmic-bg in a loop. A step that stops a cosmic-bg process does so once and states it.
 2. Do not reboot during a run unless the step says so. Kernel 7.3.9 is installed but 7.3.8 runs, so a reboot can change the version set. If a reboot happens, record `uname -r` again and update the matrix.
-3. Ownership tests (sections R1, R3, R4.2 to R4.4, R5.2 to R5.5 and R7) run in the boss's own account. The candidate shadows `/usr/bin/cosmic-bg` through `~/.local/bin/cosmic-bg` (permissions P3 and P4). There is no test account and no disposable install (boss, 2026-12-20).
+3. Ownership tests (sections R1, R3, R5.2 to R5.5 and R7) run in the boss's own account. The candidate shadows `/usr/bin/cosmic-bg` through `~/.local/bin/cosmic-bg` (permission P4. P3 is unused, because S3 was removed). There is no test account and no disposable install (boss, 2026-12-20).
 4. Every candidate installation has a one-line undo printed beside it: `rm ~/.local/bin/cosmic-bg`, then log out and log in again.
 5. Store evidence under `docs/g1/evidence/<session-id>/` with `spikes/g1/scripts/g1-collect.sh`. Each session records the date, the version set (`g1-env.sh`), the candidate's build commit, the steps run, the observed result and any remaining limitation (handover §7).
 6. Do not store personal paths, hardware serial numbers or artwork in evidence files (handover §5). `g1-collect.sh` replaces the home directory, the user name and the host name. Use the test pattern only.
@@ -51,6 +52,40 @@ This affects the boss's real session. Only the boss installs it, as a checklist 
 
 The package-replacement variant of candidate 2 (an RPM that replaces `cosmic-bg`) is not tested. It would need a disposable install, which the boss declined on 2026-12-20. The decision record must state that this delivery variant is unverified.
 
+## Scope decision of 2026-12-21
+
+On 2026-12-21 the boss removed session S3 and trimmed S4 to one short session for candidate 2. Reason (boss): about half of the S3 and S4 checks re-tested established COSMIC behaviour, not our code. Without an upstream configuration hook, both candidates ship as a replacement cosmic-bg binary, so candidate 2 is the realistic delivery route.
+
+The requirements in the spec do not change. The descoped steps keep their text below, marked [descoped 2026-12-21].
+
+| Descoped | Vendor behaviour it re-tested |
+|---|---|
+| All of S3: candidate 1 in the live session | None. Candidate 2 is the delivery route. Candidate 1 stays smoke-tested in a nested compositor only (phase 1). |
+| R1.2, R1.3: 10 managed and 10 native logins | Login supervision: cosmic-session starts `cosmic-bg` by name through `PATH`. |
+| R1.4: panel restart | launch-pad restarts. |
+| R1.5: compositor restart | Compositor restart: cosmic-session restarts the session. |
+| R1.6, R4.4: refresh, scale and rotation with `cosmic-randr` under the candidate | Display mode changes. |
+| R1.7: `panic`, `exit0` and SEGV | launch-pad restarts. `device-lost` stays, because it exercises our fallback code. |
+| R4.2 and the boss's part of R4.3: click, type, maximise | Candidate 2 keeps cosmic-bg's stock layer surface and input settings. The step is not in the trimmed S4. |
+| R5.2: the wrong password | The lock screen is vendor code. |
+| R5.5: the second suspend | Repeat of the same check. |
+
+Evidence that each G1 requirement now rests on, on the single display:
+
+| Requirement | Evidence from our code (S4, unless stated) | Rests on vendor behaviour, not observed with a candidate |
+|---|---|---|
+| R1. Single owner | One login with the owner check (S4 step 7). The candidate log: one `layer_created` per output per start (R1.1). Recovery from `device-lost` (S4 step 22). | Deterministic ownership across repeated logins, panel restart, compositor restart, display changes and process crashes. Source: `ownership-candidates.md`, "How cosmic-session starts and supervises cosmic-bg", items 1 to 8. |
+| R2. No destructive workarounds | R2.1 code review, R2.2 count from S4, R2.3 permission table. | – |
+| R3. Mode switching | S4 steps 8 to 15, and the stock-key checksums (R3.1, R3.5). | – |
+| R4. Input and layout | The candidate log `seat_bound: false` (R4.3). Probe rotation and scale on `Layer::Bottom` in phase 1 (R4.1, R6.5, R6.7). | Keyboard focus and exclusive zone of cosmic-bg's stock layer surface, which candidate 2 keeps. Rotation and scale with the candidate active. |
+| R5. Lock and suspend | S2 baseline (R5.1). S4 lock (steps 16 to 18) and one suspend (steps 19 to 21). | Lock screen input handling, including a wrong password. |
+| R6. GPU presentation | Phase 1 and S2, unchanged. | – |
+| R7. Install and uninstall | S4 steps 2, 3 and 23 to 27, PATH variant only. | – |
+
+The decision record (R8, R9) must state that candidate 1 was not tested in the live session, and which items rest on vendor behaviour.
+
+The second-display steps in section D still repeat descoped single-display steps (R1.9 repeats R1.4 to R1.7). The 2026-12-21 decision covers S3 and S4 only, so section D needs a boss decision before S5.
+
 ## Execution order
 
 | Order | Steps | Marker | Where | State |
@@ -60,8 +95,8 @@ The package-replacement variant of candidate 2 (an RPM that replaces `cosmic-bg`
 | 3 | Candidate builds and nested smoke tests | [agent] | Nested cosmic-comp with temporary configuration | Done 2026-12-20 (phase 1) |
 | 4 | A.2 | [boss runs] | Session S1 | Done 2026-12-20 |
 | 5 | R6.8, R6.1 visual check, R5.1 | [boss runs] | Session S2 | Done 2026-12-20 |
-| 6 | R1, R2.2, R3, R4.2 to R4.4, R5.2 to R5.5, R7 for candidate 1 | [boss runs] [permission P2, P3, P6, P8] | Session S3 | Open |
-| 7 | Same set for candidate 2 | [boss runs] [permission P2, P4, P6, P8] | Session S4 | Open |
+| 6 | R1, R2.2, R3, R4.2 to R4.4, R5.2 to R5.5, R7 for candidate 1 | [boss runs] [permission P2, P3, P6, P8] | Session S3 | Removed 2026-12-21 (boss) |
+| 7 | R1.1, R1.7 (`device-lost` only), R2.2, R3.1 to R3.5, R4.3 (log only), R5.2 to R5.5, R7.1 to R7.3 for candidate 2 | [boss runs] [permission P2, P4, P8] | Session S4 | Open |
 | 8 | All steps marked [deferred: second display] | [deferred: second display] [boss runs] | Session S5 | Deferred |
 | 9 | R8, R9 | [agent] | Decision record | Open |
 
@@ -73,8 +108,8 @@ The times are estimates for the boss at the desk. They assume an agent built the
 |---|---|---|
 | S1 | A.2: read the firmware versions and the default kernel with sudo | 5 minutes |
 | S2 | R6.1 visual check, R6.6 frame-callback timing, R6.8 cable unplug and replug, R5.1 lock and unlock, all with the probe running | 20 minutes |
-| S3 | Candidate 1: install, 20 logins, panel and compositor restart, fault injection, native and managed switching, settings edits, input, rotation and scale, lock, two suspends, uninstall | 120 minutes |
-| S4 | Candidate 2: same content as S3 | 120 minutes |
+| S3 | Removed by the boss on 2026-12-21. Candidate 1 does not run in the live session. | – |
+| S4 | Candidate 2: install, one login with an owner check, native and managed switching, one native settings edit and a light/dark switch while managed, lock, one suspend, one injected device loss, uninstall | about 35 minutes |
 | S5 | All deferred second-display steps for the remaining candidates, and the R6 second-display steps | 60 to 90 minutes, depending on the number of candidates left |
 
 ## Permission requests
@@ -84,13 +119,13 @@ The boss answered on 2026-12-20. Removed requests keep their IDs, so references 
 | ID | Request | Undo | Used by | Answer |
 |---|---|---|---|---|
 | P1 | Create a local test account. | – | – | Removed. No test account: everything runs in the boss's own account (boss, 2026-12-20). |
-| P2 | Log out of and in to the boss's own account during S3 and S4. | Log in again. | S3, S4 | Approved 2026-12-20, [boss runs] only. Logging out ends the agent harness. |
-| P3 | Install candidate 1 as `~/.local/bin/cosmic-bg` in the boss's own account. This shadows `/usr/bin/cosmic-bg` in his sessions. | `rm ~/.local/bin/cosmic-bg`, then log out and log in. Also `rm -r ~/.config/palette-wallpapers-g1`. | R1 to R5, R7 (candidate 1) | Approved 2026-12-20, [boss runs] only, undo printed beside the step. |
+| P2 | Log out of and in to the boss's own account during S3 and S4. | Log in again. | S4 (S3 removed 2026-12-21) | Approved 2026-12-20, [boss runs] only. Logging out ends the agent harness. |
+| P3 | Install candidate 1 as `~/.local/bin/cosmic-bg` in the boss's own account. This shadows `/usr/bin/cosmic-bg` in his sessions. | `rm ~/.local/bin/cosmic-bg`, then log out and log in. Also `rm -r ~/.config/palette-wallpapers-g1`. | Unused: S3 removed 2026-12-21 | Approved 2026-12-20, [boss runs] only, undo printed beside the step. |
 | P4 | Install candidate 2 the same way as P3. | Same as P3. | R1 to R5, R7 (candidate 2) | Approved 2026-12-20, [boss runs] only, undo printed beside the step. |
 | P5 | Disposable Fedora install for the package variant of candidate 2. | – | – | Removed. Not allowed and not needed (boss, 2026-12-20). |
-| P6 | Stop COSMIC processes once each for recovery tests in the boss's own session: `pkill -x cosmic-panel` (R1.4), `pkill -x cosmic-comp` (R1.5), and one `kill -SEGV` of the candidate (R1.7). | launch-pad restarts the panel and the candidate. A cosmic-comp exit restarts the session. If the session does not come back, switch to VT 2 with Ctrl+Alt+F2, log in, run `rm ~/.local/bin/cosmic-bg`, then `sudo systemctl restart greetd`. | R1.4, R1.5, R1.7 | Approved 2026-12-20, [boss runs] only. These steps end the agent harness. |
+| P6 | Stop COSMIC processes once each for recovery tests in the boss's own session: `pkill -x cosmic-panel` (R1.4), `pkill -x cosmic-comp` (R1.5), and one `kill -SEGV` of the candidate (R1.7). | launch-pad restarts the panel and the candidate. A cosmic-comp exit restarts the session. If the session does not come back, switch to VT 2 with Ctrl+Alt+F2, log in, run `rm ~/.local/bin/cosmic-bg`, then `sudo systemctl restart greetd`. | Unused: R1.4, R1.5 and the SEGV in R1.7 descoped 2026-12-21 | Approved 2026-12-20, [boss runs] only. These steps end the agent harness. |
 | P7 | Change DP-1's scale, refresh rate and rotation with `cosmic-randr`, and unplug and replug its cable once. | `cosmic-randr mode DP-1 3440 1440 --refresh 59.973 --scale 1 --transform normal` | R6.5 to R6.8, R4.1, R1.6, R4.4 | Approved 2026-12-20. Agents ran the scale, refresh and rotation changes in phase 1 and restored DP-1. The cable replug is [boss runs]. |
-| P8 | Suspend the machine twice (`systemctl suspend`). | Wake with a key press. | R5.4, R5.5 | Approved 2026-12-20, [boss runs] only. Suspend ends the agent harness. |
+| P8 | Suspend the machine twice (`systemctl suspend`). | Wake with a key press. | R5.4, R5.5 (once, in S4, since 2026-12-21) | Approved 2026-12-20, [boss runs] only. Suspend ends the agent harness. |
 | P9 | Install `wayland-utils`. | – | – | Removed. Not needed (boss, 2026-12-20). The registry probe in the matrix covers it. |
 
 ## A. Read-only probing
@@ -142,21 +177,21 @@ Steps, per candidate, in the boss's own account:
 
 | Step | Action | Marker |
 |---|---|---|
-| R1.1 | Competing daemon: no run. Record in the decision record that an independent `Layer::Background` client beside cosmic-bg is rejected by §6. Each candidate's log must show that only the candidate creates `Layer::Background` surfaces. | [agent] |
-| R1.2 | Install the candidate (P3 or P4). Set DP-1 to managed in the candidate's control file. Log out and in 10 times. After each login, capture the common evidence within 10 s and again at 60 s. | [boss runs] [single display] |
-| R1.3 | Repeat R1.2 with DP-1 native. | [boss runs] [single display] |
-| R1.4 | Panel restart: `pkill -x cosmic-panel` once. Capture the evidence before, and 10 s after the panel returns. | [boss runs] [permission P6] [single display] |
-| R1.5 | Compositor and session restart: `pkill -x cosmic-comp` once. cosmic-session restarts the session (`cosmic-session/src/comp.rs:89-104`). Capture the evidence after the session returns. | [boss runs] [permission P6] [single display] |
-| R1.6 | Output reconfiguration: change DP-1 to 99.982 Hz, then to scale 1.25, then restore. Capture the evidence after each change. | [boss runs] [permission P7] [single display] |
-| R1.7 | Renderer failure: write `panic`, then `device-lost`, then `exit0` into the inject file, one at a time. Then `kill -SEGV` the candidate once. After each, record the time until the background returns, what is shown in the meantime and the launch-pad back-off in the journal. | [boss runs] [permission P6] [single display] |
+| R1.1 | Competing daemon: no run. Record in the decision record that an independent `Layer::Background` client beside cosmic-bg is rejected by §6. Each candidate's log must show that only the candidate creates `Layer::Background` surfaces. | [agent]. Since 2026-12-21, from the candidate 2 log of S4 only. |
+| R1.2 | Install the candidate (P3 or P4). Set DP-1 to managed in the candidate's control file. Log out and in 10 times. After each login, capture the common evidence within 10 s and again at 60 s. | [descoped 2026-12-21]. S4 has one login with the candidate, checked by `g1-login-check.sh S4-install`. |
+| R1.3 | Repeat R1.2 with DP-1 native. | [descoped 2026-12-21] |
+| R1.4 | Panel restart: `pkill -x cosmic-panel` once. Capture the evidence before, and 10 s after the panel returns. | [descoped 2026-12-21] |
+| R1.5 | Compositor and session restart: `pkill -x cosmic-comp` once. cosmic-session restarts the session (`cosmic-session/src/comp.rs:89-104`). Capture the evidence after the session returns. | [descoped 2026-12-21] |
+| R1.6 | Output reconfiguration: change DP-1 to 99.982 Hz, then to scale 1.25, then restore. Capture the evidence after each change. | [descoped 2026-12-21] |
+| R1.7 | Renderer failure: write `panic`, then `device-lost`, then `exit0` into the inject file, one at a time. Then `kill -SEGV` the candidate once. After each, record the time until the background returns, what is shown in the meantime and the launch-pad back-off in the journal. | [boss runs] [single display] for `device-lost` only (S4 step 22). `panic`, `exit0` and SEGV [descoped 2026-12-21]. |
 | R1.8 | Repeat R1.2 with two outputs: DP-1 managed and the second display native, then the reverse. | [deferred: second display] |
-| R1.9 | Repeat R1.4 to R1.7 with two outputs connected. | [deferred: second display] |
+| R1.9 | Repeat R1.4 to R1.7 with two outputs connected. | [deferred: second display]. Not changed by the 2026-12-21 decision, which covers S3 and S4 only. Needs a boss decision before S5. |
 
 Pass:
 
 - In every capture, exactly one candidate process exists, it owns exactly one `Layer::Background` surface per output, and each output shows the expected content.
-- After a `panic` or SEGV, launch-pad restarts the candidate. After `device-lost`, the candidate falls back in-process to native static drawing and retries once. The output is never left on a stale or competing surface.
-- After `exit0`, the candidate exits with a non-zero code and launch-pad restarts it, so the background is drawn again. A candidate that exits with code 0 and leaves no background fails (`launch-pad/src/lib.rs:483`).
+- After a `panic` or SEGV, launch-pad restarts the candidate (descoped 2026-12-21). After `device-lost`, the candidate falls back in-process to native static drawing and retries once. The output is never left on a stale or competing surface.
+- After `exit0` (descoped 2026-12-21), the candidate exits with a non-zero code and launch-pad restarts it, so the background is drawn again. A candidate that exits with code 0 and leaves no background fails (`launch-pad/src/lib.rs:483`).
 
 Fail: any capture with zero or two background owners, a wrong output content, a missing background after a failure or a different result between logins.
 
@@ -167,12 +202,12 @@ Spec scenarios: "Kill loop", "Spike needs a session change".
 | Step | Action | Marker |
 |---|---|---|
 | R2.1 | Review each candidate's code and start-up path. Confirm that it never signals or terminates another process, and that its ownership does not depend on cosmic-bg being stopped. | [agent] |
-| R2.2 | At the end of R1.2 to R1.7, count the process starts (`start` records) in the candidate logs. Also count `restarting process cosmic-bg` in the journal. launch-pad logs this message through the `log` crate, so it may not reach the journal. If the count is 0, rely on the candidate logs. | [agent], after S3 and S4 |
+| R2.2 | At the end of S4, count the process starts (`start` records) in the candidate logs. Also count `restarting process cosmic-bg` in the journal. launch-pad logs this message through the `log` crate, so it may not reach the journal. If the count is 0, rely on the candidate logs. | [agent], after S4 |
 | R2.3 | Before each [boss runs] step, confirm that the Answer column of [Permission requests](#permission-requests) says approved, with a date. | [agent] |
 
 Evidence: the R2.1 review note, the R2.2 count and the permission table.
 
-Pass: no kill in candidate code. In R2.2, the number of process starts equals the number of logins and session restarts plus the deliberate failures in R1.7, and no more. Every step that needed permission has an approved answer recorded before its run date.
+Pass: no kill in candidate code. In R2.2, the number of process starts equals the number of logins with the candidate installed (one in S4), and no more. `device-lost` recovers in-process and adds no start. Every step that needed permission has an approved answer recorded before its run date.
 
 Fail: any candidate that terminates cosmic-bg, any unexplained restart, or any intrusive step run without a recorded approval.
 
@@ -185,7 +220,7 @@ Steps (boss's own account, per candidate):
 | Step | Action | Marker |
 |---|---|---|
 | R3.1 | Record the native configuration: `sha256sum ~/.config/cosmic/com.system76.CosmicBackground*/v1/*`. | [boss runs] [single display] |
-| R3.2 | Switch DP-1 to managed. Then, in COSMIC Settings > Desktop > Wallpaper, change the native wallpaper to a solid colour. Then to a gradient. Then toggle Settings > Appearance between light and dark. | [boss runs] [single display] |
+| R3.2 | Switch DP-1 to managed. Then, in COSMIC Settings > Desktop > Wallpaper, change the native wallpaper to a solid colour. Then to a gradient. Then toggle Settings > Appearance between light and dark. | [boss runs] [single display]. Since 2026-12-21, one change to a solid colour or a gradient, then the light/dark toggle (S4 steps 11 and 12). |
 | R3.3 | After each edit in R3.2, note what DP-1 shows. | [boss runs] [single display] |
 | R3.4 | Restore DP-1 to native through the candidate's control file. Note what DP-1 shows. | [boss runs] [single display] |
 | R3.5 | Compare `sha256sum` of the stock keys with R3.1, allowing only the edits made in COSMIC Settings in R3.2. | [agent] |
@@ -209,9 +244,9 @@ Spec scenarios: "Click on desktop background", "Rotated output".
 | Step | Action | Marker |
 |---|---|---|
 | R4.1 | With `g1-layer-probe` running on DP-1, rotate DP-1 to `rotate90`, then back to `normal`. | [agent] [permission P7] [single display]. Done in phase 1. |
-| R4.2 | With the candidate managed on DP-1, click on the empty desktop, type into a focused terminal, open and maximise a window, and move a window to each screen edge. | [boss runs] [single display] |
-| R4.3 | In R4.2, the candidate log must show `seat_bound: false`. The boss notes whether the maximised window covers the full output. | [boss runs] [single display] |
-| R4.4 | Repeat R4.1 for the candidate, and change the scale from 1 to 1.25 and back. | [boss runs] [permission P7] [single display] |
+| R4.2 | With the candidate managed on DP-1, click on the empty desktop, type into a focused terminal, open and maximise a window, and move a window to each screen edge. | [descoped 2026-12-21] |
+| R4.3 | In R4.2, the candidate log must show `seat_bound: false`. The boss notes whether the maximised window covers the full output. | [agent], log part only, from the S4 log. The boss's observation is [descoped 2026-12-21]. |
+| R4.4 | Repeat R4.1 for the candidate, and change the scale from 1 to 1.25 and back. | [descoped 2026-12-21] |
 | R4.5 | With two outputs, rotate one output and change its scale. Confirm that the other output's surface is not recreated: its surface ID and frame counter continue in the log. | [deferred: second display] |
 | R4.6 | Hotplug: unplug and replug the second display's cable while both outputs are managed, then while one is native. | [deferred: second display] |
 
@@ -232,10 +267,10 @@ Spec scenarios: "Session locks", "Resume from suspend". Source finding: cosmic-b
 | Step | Action | Marker |
 |---|---|---|
 | R5.1 | Baseline with stock cosmic-bg and the probe running on `Layer::Bottom`. Lock with `loginctl lock-session`. Note what is visible behind the lock screen: the native wallpaper, the probe, or neither. Unlock. | [boss runs] [single display]. Done in S2: the stock wallpaper was visible behind the lock screen, and the probe was not. This confirms that cosmic-bg's surfaces are show-on-lock. R5.2 and R5.3 must show that a managed candidate unsets show-on-lock or presents a static image while locked. |
-| R5.2 | With the candidate managed on DP-1, lock with `loginctl lock-session`. Wait 60 s. Type a wrong password once, then unlock. | [boss runs] [single display] |
+| R5.2 | With the candidate managed on DP-1, lock with `loginctl lock-session`. Wait 60 s. Type a wrong password once, then unlock. | [boss runs] [single display]. The wrong password is [descoped 2026-12-21]. |
 | R5.3 | During R5.2, the candidate log records `show_on_lock` calls and frames presented while locked. The boss describes or photographs the lock screen, because the lock screen may block screenshots. | [boss runs] [single display] |
 | R5.4 | With the candidate managed, run `systemctl suspend`. Wait at least 2 minutes. Wake with a key press. | [boss runs] [permission P8] [single display] |
-| R5.5 | During R5.4, the candidate log records `scene_time_s` before suspend and after resume, and the frames per second in the first seconds after resume. Repeat R5.4 once. | [boss runs] [permission P8] [single display] |
+| R5.5 | During R5.4, the candidate log records `scene_time_s` before suspend and after resume, and the frames per second in the first seconds after resume. Repeat R5.4 once. | [boss runs] [permission P8] [single display]. The repeat is [descoped 2026-12-21]. |
 | R5.6 | Repeat R5.2 with one output managed and one native. | [deferred: second display] |
 
 Evidence: logs, the boss's description or photograph, and journal entries for lock and resume.
